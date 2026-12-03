@@ -4,13 +4,14 @@
 #include <QGraphicsView>
 
 class CabinetSelection;
+class LockerService;
 
 class CampusMapView : public QGraphicsView
 {
     Q_OBJECT
 
 public:
-    explicit CampusMapView(CabinetSelection *selection, QWidget *parent = nullptr);
+    explicit CampusMapView(CabinetSelection *selection, LockerService *service, QWidget *parent = nullptr);
 
     void zoomBy(qreal factor);
     void resetView();

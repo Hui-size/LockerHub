@@ -7,6 +7,7 @@
 
 class QLabel;
 class CabinetSelection;
+class LockerService;
 
 namespace Ui {
 class MainWindow;
@@ -24,6 +25,7 @@ private:
     void updateClock();
 
     std::unique_ptr<Ui::MainWindow> ui;
+    LockerService *service;
     CabinetSelection *selection;
     QLabel *clockLabel = nullptr;
 };

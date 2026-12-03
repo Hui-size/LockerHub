@@ -50,7 +50,8 @@ DoorPreviewDialog::DoorPreviewDialog(QWidget *parent)
     graphics->setFixedSize(360, 192);
     auto *scene = new QGraphicsScene(QRectF(-8, -8, 182, 100), graphics);
     graphics->setScene(scene);
-    auto *door = new DoorItem({1, PreviewSize::Medium, PreviewStatus::Available});
+    auto *door = new DoorItem({makeLockerId(QStringLiteral("A01"), 1), 1, LockerSize::Medium,
+                               {DoorState::Closed, OccupancyState::Empty, LockerHealth::Normal}, {}});
     door->setAcceptedMouseButtons(Qt::NoButton);
     door->setAcceptHoverEvents(false);
     door->unsetCursor();

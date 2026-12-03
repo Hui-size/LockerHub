@@ -6,8 +6,6 @@
 #include <QGraphicsView>
 #include <array>
 
-using PreviewLockers = std::array<LockerPreview, 12>;
-
 class QGraphicsSimpleTextItem;
 
 class CabinetView : public QGraphicsView
@@ -15,8 +13,10 @@ class CabinetView : public QGraphicsView
     Q_OBJECT
 
 public:
-    explicit CabinetView(const PreviewLockers &lockers, QWidget *parent = nullptr);
-    void setCabinetId(const QString &id);
+    explicit CabinetView(QWidget *parent = nullptr);
+    void setCabinet(const Cabinet &cabinet);
+    void updateLocker(const Cabinet &cabinet, int row);
+    void updateConnection(const Cabinet &cabinet);
 
 signals:
     void doorSelected(int number);
@@ -36,6 +36,7 @@ private:
     std::array<DoorItem *, 12> doors{};
     QGraphicsSimpleTextItem *cabinetLabel = nullptr;
     QString cabinetId;
+    ConnectionState connection = ConnectionState::Unknown;
     int selectedIndex = -1;
     int keyboardIndex = 0;
 };

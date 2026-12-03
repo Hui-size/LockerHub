@@ -5,6 +5,9 @@ TARGET = LockerHub
 
 SOURCES += \
     src/main.cpp \
+    src/models/LockerDomain.cpp \
+    src/models/LockerTableModel.cpp \
+    src/services/LockerService.cpp \
     src/ui/MainWindow.cpp \
     src/ui/PlaceholderPage.cpp \
     src/ui/CabinetPage.cpp \
@@ -16,6 +19,9 @@ SOURCES += \
     src/widgets/DoorItem.cpp
 
 HEADERS += \
+    src/models/LockerDomain.h \
+    src/models/LockerTableModel.h \
+    src/services/LockerService.h \
     src/ui/MainWindow.h \
     src/ui/PlaceholderPage.h \
     src/ui/CabinetPage.h \

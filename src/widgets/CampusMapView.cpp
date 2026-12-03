@@ -1,5 +1,6 @@
 #include "CampusMapView.h"
 #include "../ui/CabinetSelection.h"
+#include "../services/LockerService.h"
 
 #include <QButtonGroup>
 #include <QGraphicsProxyWidget>
@@ -9,6 +10,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <algorithm>
 
 namespace {
 
@@ -104,14 +106,14 @@ void drawCampus(QGraphicsScene &scene)
     north->setPos(742, 419);
 }
 
-QIcon pinIcon()
+QIcon pinIcon(const QColor &color)
 {
     QPixmap pixmap(18, 22);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor("#627787"));
+    painter.setBrush(color);
     QPainterPath marker;
     marker.moveTo(9, 21);
     marker.cubicTo(7, 17, 2, 12, 2, 8);
@@ -125,7 +127,7 @@ QIcon pinIcon()
 
 } // namespace
 
-CampusMapView::CampusMapView(CabinetSelection *selection, QWidget *parent)
+CampusMapView::CampusMapView(CabinetSelection *selection, LockerService *service, QWidget *parent)
     : QGraphicsView(parent)
 {
     setObjectName(QStringLiteral("campusMapView"));
@@ -142,11 +144,10 @@ CampusMapView::CampusMapView(CabinetSelection *selection, QWidget *parent)
     drawCampus(*map);
 
     auto *pins = new QButtonGroup(this);
-    const QIcon icon = pinIcon();
     const auto &cabinets = selection->cabinets();
     for (int index = 0; index < cabinets.size(); ++index) {
         const auto &cabinet = cabinets.at(index);
-        auto *pin = new QPushButton(icon, cabinet.id);
+        auto *pin = new QPushButton;
         pin->setProperty("campusPin", true);
         pin->setObjectName(cabinet.id + QStringLiteral("Pin"));
         pin->setAccessibleName(tr("%1 %2").arg(cabinet.id, cabinet.location));
@@ -154,7 +155,7 @@ CampusMapView::CampusMapView(CabinetSelection *selection, QWidget *parent)
         pin->setCheckable(true);
         pin->setCursor(Qt::PointingHandCursor);
         pin->setIconSize(QSize(18, 22));
-        pin->setFixedSize(82, 36);
+        pin->setFixedSize(136, 36);
         pins->addButton(pin, index);
 
         auto *proxy = map->addWidget(pin);
@@ -167,6 +168,32 @@ CampusMapView::CampusMapView(CabinetSelection *selection, QWidget *parent)
         label->setBrush(QColor("#355448"));
         label->setPos(cabinet.mapPosition - QPointF(label->boundingRect().width() / 2, 48));
     }
+
+    const auto updatePin = [this, service, pins](int index) {
+        auto *pin = pins->button(index);
+        const auto *cabinet = service->cabinetAt(index);
+        if (!pin || !cabinet) {
+            return;
+        }
+        QColor color("#627787");
+        QString text = connectionStateText(cabinet->connection);
+        if (cabinet->connection == ConnectionState::Online) {
+            const bool fault = std::any_of(cabinet->lockers.cbegin(), cabinet->lockers.cend(),
+                [](const Locker &locker) { return locker.state.health == LockerHealth::Fault; });
+            color = fault ? QColor("#B91C1C") : QColor("#0F766E");
+            if (fault) {
+                text = tr("在线 · 故障");
+            }
+        }
+        pin->setText(QStringLiteral("%1 %2").arg(cabinet->id, text));
+        pin->setIcon(pinIcon(color));
+        pin->setAccessibleName(tr("%1 %2 %3").arg(cabinet->id, cabinet->location, text));
+        pin->setToolTip(pin->accessibleName());
+    };
+    for (int index = 0; index < cabinets.size(); ++index) {
+        updatePin(index);
+    }
+    connect(service, &LockerService::cabinetChanged, this, updatePin);
 
     const auto highlight = [pins](int index) {
         if (auto *pin = pins->button(index)) {

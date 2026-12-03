@@ -81,7 +81,7 @@ QWidget *buildTouchPanel()
 
 } // namespace
 
-CabinetView::CabinetView(const PreviewLockers &lockers, QWidget *parent)
+CabinetView::CabinetView(QWidget *parent)
     : QGraphicsView(parent)
 {
     setObjectName(QStringLiteral("cabinetView"));
@@ -99,36 +99,53 @@ CabinetView::CabinetView(const PreviewLockers &lockers, QWidget *parent)
     cabinetLabel = drawCabinet(*cabinetScene);
     auto *screen = cabinetScene->addWidget(buildTouchPanel());
     screen->setPos(397, 126);
-
-    // 格口按列编号；绘制、命中和键盘移动都使用同一列与行的顺序。
-    for (int index = 0; index < static_cast<int>(lockers.size()); ++index) {
-        auto *door = new DoorItem(lockers.at(index));
-        door->setPos(ColumnX.at(index / Rows), 65 + (index % Rows) * 91);
-        cabinetScene->addItem(door);
-        doors.at(index) = door;
-        connect(door, &DoorItem::activated, this, [this, index] {
-            setFocus(Qt::MouseFocusReason);
-            selectDoor(index);
-        });
-    }
-    setCabinetId(QStringLiteral("A01"));
 }
 
-void CabinetView::setCabinetId(const QString &id)
+void CabinetView::setCabinet(const Cabinet &cabinet)
 {
-    if (cabinetId == id) {
+    if (cabinetId == cabinet.id) {
         return;
     }
-    cabinetId = id;
+    cabinetId = cabinet.id;
+    connection = cabinet.connection;
     cabinetLabel->setText(QStringLiteral("LOCKERHUB    /    %1").arg(cabinetId));
-    setAccessibleName(tr("%1 柜门预览").arg(cabinetId));
+    setAccessibleName(tr("%1 柜机").arg(cabinetId));
     if (selectedIndex >= 0) {
         doors.at(selectedIndex)->setSelectedDoor(false);
         selectedIndex = -1;
     }
+    // 格口按列编号；绘制、命中和键盘移动都使用同一列与行的顺序。
+    for (int row = 0; row < cabinet.lockers.size(); ++row) {
+        auto *&door = doors.at(row);
+        const auto &locker = cabinet.lockers.at(row);
+        if (!door) {
+            door = new DoorItem(locker);
+            door->setPos(ColumnX.at(row / Rows), 65 + (row % Rows) * 91);
+            scene()->addItem(door);
+            connect(door, &DoorItem::activated, this, [this, row] {
+                setFocus(Qt::MouseFocusReason);
+                selectDoor(row);
+            });
+        }
+        door->updateLocker(locker, connection == ConnectionState::Offline, false);
+    }
     setKeyboardIndex(0);
-    for (auto *door : doors) {
-        door->setCabinetId(cabinetId);
+}
+
+void CabinetView::updateLocker(const Cabinet &cabinet, int row)
+{
+    if (cabinet.id == cabinetId) {
+        doors.at(row)->updateLocker(cabinet.lockers.at(row), cabinet.connection == ConnectionState::Offline, true);
+    }
+}
+
+void CabinetView::updateConnection(const Cabinet &cabinet)
+{
+    if (cabinet.id == cabinetId && connection != cabinet.connection) {
+        connection = cabinet.connection;
+        for (int row = 0; row < cabinet.lockers.size(); ++row) {
+            updateLocker(cabinet, row);
+        }
     }
 }
 
@@ -152,17 +169,25 @@ void CabinetView::fitCabinet()
 void CabinetView::focusInEvent(QFocusEvent *event)
 {
     QGraphicsView::focusInEvent(event);
-    doors.at(keyboardIndex)->setKeyboardTarget(true);
+    if (!cabinetId.isEmpty()) {
+        doors.at(keyboardIndex)->setKeyboardTarget(true);
+    }
 }
 
 void CabinetView::focusOutEvent(QFocusEvent *event)
 {
-    doors.at(keyboardIndex)->setKeyboardTarget(false);
+    if (!cabinetId.isEmpty()) {
+        doors.at(keyboardIndex)->setKeyboardTarget(false);
+    }
     QGraphicsView::focusOutEvent(event);
 }
 
 void CabinetView::keyPressEvent(QKeyEvent *event)
 {
+    if (cabinetId.isEmpty()) {
+        QGraphicsView::keyPressEvent(event);
+        return;
+    }
     const int column = keyboardIndex / Rows;
     const int row = keyboardIndex % Rows;
     switch (event->key()) {

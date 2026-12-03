@@ -1,34 +1,24 @@
 #include "CabinetPage.h"
 #include "CabinetSelection.h"
 #include "DoorPreviewDialog.h"
+#include "../models/LockerTableModel.h"
+#include "../services/LockerService.h"
 #include "../widgets/CabinetView.h"
 
 #include <QFormLayout>
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QFrame>
+#include <QHeaderView>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QStackedWidget>
+#include <QTableView>
 #include <QVBoxLayout>
 
 namespace {
-
-constexpr PreviewLockers Lockers{{
-    {1, PreviewSize::Small, PreviewStatus::Available},
-    {2, PreviewSize::Small, PreviewStatus::Occupied},
-    {3, PreviewSize::Medium, PreviewStatus::Available},
-    {4, PreviewSize::Large, PreviewStatus::Unknown},
-    {5, PreviewSize::Small, PreviewStatus::Occupied},
-    {6, PreviewSize::Small, PreviewStatus::Available},
-    {7, PreviewSize::Medium, PreviewStatus::Fault},
-    {8, PreviewSize::Large, PreviewStatus::Available},
-    {9, PreviewSize::Small, PreviewStatus::Available},
-    {10, PreviewSize::Medium, PreviewStatus::Occupied},
-    {11, PreviewSize::Medium, PreviewStatus::Available},
-    {12, PreviewSize::Large, PreviewStatus::Unknown}
-}};
 
 QLabel *namedLabel(const QString &text, const QString &name, QWidget *parent)
 {
@@ -43,12 +33,15 @@ QWidget *createLegend(QWidget *parent)
     auto *layout = new QHBoxLayout(legend);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
-    const PreviewStatus statuses[]{PreviewStatus::Available, PreviewStatus::Occupied,
-                                   PreviewStatus::Fault, PreviewStatus::Unknown};
-    for (auto status : statuses) {
+    const QPair<QString, QString> statuses[]{
+        {QStringLiteral("#0F766E"), occupancyStateText(OccupancyState::Empty)},
+        {QStringLiteral("#D97706"), occupancyStateText(OccupancyState::Occupied)},
+        {QStringLiteral("#DC2626"), lockerHealthText(LockerHealth::Fault)},
+        {QStringLiteral("#94A3B8"), occupancyStateText(OccupancyState::Unknown)}
+    };
+    for (const auto &[color, text] : statuses) {
         const QString marker = QStringLiteral(
-            "<span style='color:%1;'>●</span> %2").arg(previewStatusColor(status).name(),
-                                                       previewStatusText(status));
+            "<span style='color:%1;'>●</span> %2").arg(color, text);
         auto *label = new QLabel(marker, legend);
         label->setTextFormat(Qt::RichText);
         layout->addWidget(label);
@@ -58,8 +51,8 @@ QWidget *createLegend(QWidget *parent)
 
 } // namespace
 
-CabinetPage::CabinetPage(CabinetSelection *selection, QWidget *parent)
-    : QWidget(parent), selection(selection)
+CabinetPage::CabinetPage(CabinetSelection *selection, LockerService *service, QWidget *parent)
+    : QWidget(parent), selection(selection), tableModel(new LockerTableModel(service, this))
 {
     auto *page = new QVBoxLayout(this);
     page->setContentsMargins(0, 0, 0, 0);
@@ -69,11 +62,12 @@ CabinetPage::CabinetPage(CabinetSelection *selection, QWidget *parent)
     header->setSpacing(16);
     title = namedLabel({}, QStringLiteral("cabinetTitle"), this);
     header->addWidget(title);
-    header->addWidget(namedLabel(tr("UI 测试数据"), QStringLiteral("previewBadge"), this));
+    connection = namedLabel({}, QStringLiteral("previewBadge"), this);
+    header->addWidget(connection);
     chooser = new QComboBox(this);
     chooser->setObjectName(QStringLiteral("cabinetChooser"));
     chooser->setAccessibleName(tr("切换柜机"));
-    chooser->setToolTip(tr("切换预览柜机"));
+    chooser->setToolTip(tr("切换柜机"));
     for (const auto &cabinet : selection->cabinets()) {
         chooser->addItem(cabinet.id);
     }
@@ -93,7 +87,7 @@ CabinetPage::CabinetPage(CabinetSelection *selection, QWidget *parent)
 
     auto *body = new QHBoxLayout;
     body->setSpacing(16);
-    view = new CabinetView(Lockers, this);
+    view = new CabinetView(this);
     body->addWidget(view, 7);
 
     auto *detailPanel = new QFrame(this);
@@ -117,10 +111,34 @@ CabinetPage::CabinetPage(CabinetSelection *selection, QWidget *parent)
     hint->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     details->addWidget(hint);
     details->addWidget(createDetails(details));
+    auto *showTable = new QPushButton(tr("查看格口列表"), detailPanel);
+    showTable->setObjectName(QStringLiteral("showLockerList"));
+    panel->addWidget(showTable);
 
+    connect(showTable, &QPushButton::clicked, this, &CabinetPage::showLockerTable);
     connect(view, &CabinetView::doorSelected, this, &CabinetPage::showDetails);
     connect(chooser, &QComboBox::currentIndexChanged, selection, &CabinetSelection::select);
     connect(selection, &CabinetSelection::changed, this, &CabinetPage::updateCabinet);
+    connect(service, &LockerService::lockerChanged, this, [this](int index, int row) {
+        if (index == this->selection->currentIndex()) {
+            view->updateLocker(*this->selection->current(), row);
+            if (selectedLocker == row + 1) {
+                showDetails(selectedLocker);
+            }
+        }
+    });
+    connect(service, &LockerService::cabinetChanged, this, [this](int index) {
+        if (index == this->selection->currentIndex()) {
+            const auto &cabinet = *this->selection->current();
+            const QString status = connectionStateText(cabinet.connection);
+            const bool connectionChanged = connection->text() != status;
+            connection->setText(status);
+            view->updateConnection(cabinet);
+            if (connectionChanged && selectedLocker > 0) {
+                showDetails(selectedLocker);
+            }
+        }
+    });
     updateCabinet();
 }
 
@@ -129,12 +147,15 @@ void CabinetPage::updateCabinet()
     const auto *cabinet = selection->current();
     const QSignalBlocker blocker(chooser);
     chooser->setCurrentIndex(selection->currentIndex());
+    tableModel->setCabinetIndex(selection->currentIndex());
     title->setText(cabinet ? QStringLiteral("%1 · %2").arg(cabinet->id, cabinet->location)
                            : tr("无柜机配置"));
     view->setVisible(cabinet != nullptr);
+    connection->setText(cabinet ? connectionStateText(cabinet->connection) : tr("未知"));
     if (cabinet) {
-        view->setCabinetId(cabinet->id);
+        view->setCabinet(*cabinet);
     }
+    selectedLocker = 0;
     details->setCurrentIndex(0);
 }
 
@@ -156,13 +177,15 @@ QWidget *CabinetPage::createDetails(QWidget *parent)
     occupancyValue = namedLabel({}, QStringLiteral("detailOccupancy"), content);
     doorValue = namedLabel({}, QStringLiteral("detailDoor"), content);
     healthValue = namedLabel({}, QStringLiteral("detailHealth"), content);
+    reportedValue = namedLabel({}, QStringLiteral("detailReported"), content);
+    reportedValue->setWordWrap(true);
     form->addRow(tr("规格"), sizeValue);
     form->addRow(tr("占用状态"), occupancyValue);
     form->addRow(tr("柜门状态"), doorValue);
     form->addRow(tr("设备健康"), healthValue);
-    form->addRow(tr("最近上报"), new QLabel(tr("未接入"), content));
-    form->addRow(tr("当前包裹"), new QLabel(tr("无业务记录"), content));
-    form->addRow(tr("当前操作"), new QLabel(tr("无操作"), content));
+    form->addRow(tr("最近上报"), reportedValue);
+    form->addRow(tr("当前包裹"), new QLabel(tr("未接入"), content));
+    form->addRow(tr("当前操作"), new QLabel(tr("未接入"), content));
     layout->addLayout(form);
     layout->addStretch();
     return content;
@@ -170,13 +193,44 @@ QWidget *CabinetPage::createDetails(QWidget *parent)
 
 void CabinetPage::showDetails(int number)
 {
-    const auto &locker = Lockers.at(number - 1);
-    const bool normal = locker.status == PreviewStatus::Available
-        || locker.status == PreviewStatus::Occupied;
-    lockerId->setText(previewLockerId(number, selection->current()->id));
-    sizeValue->setText(previewSizeText(locker.size));
-    occupancyValue->setText(normal ? previewStatusText(locker.status) : tr("未知"));
-    doorValue->setText(normal ? tr("关闭") : tr("未知"));
-    healthValue->setText(normal ? tr("正常") : previewStatusText(locker.status));
+    const auto *cabinet = selection->current();
+    if (!cabinet || number < 1 || number > cabinet->lockers.size()) {
+        return;
+    }
+    selectedLocker = number;
+    const auto &locker = cabinet->lockers.at(number - 1);
+    const QString stale = cabinet->connection == ConnectionState::Offline && locker.receivedAt.isValid()
+        ? tr("（过期）") : QString();
+    lockerId->setText(locker.id);
+    sizeValue->setText(lockerSizeText(locker.size));
+    occupancyValue->setText(occupancyStateText(locker.state.occupancy) + stale);
+    doorValue->setText(doorStateText(locker.state.door) + stale);
+    healthValue->setText(lockerHealthText(locker.state.health) + stale);
+    reportedValue->setText(receivedAtText(locker.receivedAt) + stale);
     details->setCurrentIndex(1);
+}
+
+void CabinetPage::showLockerTable()
+{
+    auto *dialog = new QDialog(this);
+    dialog->setObjectName(QStringLiteral("lockerListDialog"));
+    dialog->setWindowTitle(tr("格口状态列表"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowModality(Qt::WindowModal);
+    dialog->resize(760, 435);
+
+    auto *layout = new QVBoxLayout(dialog);
+    auto *table = new QTableView(dialog);
+    table->setObjectName(QStringLiteral("lockerTable"));
+    table->setModel(tableModel);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setAlternatingRowColors(true);
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setStretchLastSection(true);
+    layout->addWidget(table);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+    buttons->button(QDialogButtonBox::Close)->setText(tr("关闭"));
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog->show();
 }

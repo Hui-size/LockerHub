@@ -8,44 +8,19 @@
 #include <QPropertyAnimation>
 #include <QTransform>
 
-QString previewSizeText(PreviewSize size)
+namespace {
+
+QColor occupancyColor(OccupancyState value)
 {
-    switch (size) {
-    case PreviewSize::Small: return QCoreApplication::translate("CabinetPreview", "小型");
-    case PreviewSize::Medium: return QCoreApplication::translate("CabinetPreview", "中型");
-    case PreviewSize::Large: return QCoreApplication::translate("CabinetPreview", "大型");
+    if (value == OccupancyState::Empty) {
+        return QColor("#0F766E");
     }
-    return {};
+    return value == OccupancyState::Occupied ? QColor("#D97706") : QColor("#94A3B8");
 }
 
-QString previewStatusText(PreviewStatus status)
-{
-    switch (status) {
-    case PreviewStatus::Available: return QCoreApplication::translate("CabinetPreview", "空闲");
-    case PreviewStatus::Occupied: return QCoreApplication::translate("CabinetPreview", "占用");
-    case PreviewStatus::Fault: return QCoreApplication::translate("CabinetPreview", "故障");
-    case PreviewStatus::Unknown: return QCoreApplication::translate("CabinetPreview", "未知");
-    }
-    return {};
-}
+} // namespace
 
-QColor previewStatusColor(PreviewStatus status)
-{
-    switch (status) {
-    case PreviewStatus::Available: return QColor("#0F766E");
-    case PreviewStatus::Occupied: return QColor("#D97706");
-    case PreviewStatus::Fault: return QColor("#DC2626");
-    case PreviewStatus::Unknown: return QColor("#94A3B8");
-    }
-    return {};
-}
-
-QString previewLockerId(int number, const QString &cabinetId)
-{
-    return QStringLiteral("%1-%2").arg(cabinetId).arg(number, 2, 10, QLatin1Char('0'));
-}
-
-DoorItem::DoorItem(LockerPreview locker, QGraphicsItem *parent)
+DoorItem::DoorItem(const Locker &locker, QGraphicsItem *parent)
     : QGraphicsObject(parent), locker(locker),
       animation(new QPropertyAnimation(this, "opening", this))
 {
@@ -53,15 +28,23 @@ DoorItem::DoorItem(LockerPreview locker, QGraphicsItem *parent)
     setAcceptHoverEvents(true);
     setAcceptedMouseButtons(Qt::LeftButton);
     setCursor(Qt::PointingHandCursor);
-    setCabinetId(QStringLiteral("A01"));
+    updateLocker(locker, false, false);
 }
 
-void DoorItem::setCabinetId(const QString &id)
+void DoorItem::updateLocker(const Locker &value, bool offline, bool animate)
 {
-    setObjectName(previewLockerId(locker.number, id));
-    setToolTip(QStringLiteral("%1 · %2 · %3").arg(
-        objectName(), previewSizeText(locker.size), previewStatusText(locker.status)));
-    resetVisualState({false, false, locker.status == PreviewStatus::Fault, false});
+    locker = value;
+    setObjectName(locker.id);
+    setToolTip(QStringLiteral("%1 · %2 · %3 · %4").arg(
+        locker.id, lockerSizeText(locker.size), occupancyStateText(locker.state.occupancy),
+        offline ? tr("离线") : doorStateText(locker.state.door)));
+    const DoorVisualState target{locker.state.door == DoorState::Open, false,
+                                 locker.state.health == LockerHealth::Fault, offline};
+    if (animate) {
+        setVisualState(target);
+    } else {
+        resetVisualState(target);
+    }
 }
 
 QRectF DoorItem::boundingRect() const
@@ -133,7 +116,7 @@ void DoorItem::paintFace(QPainter *painter, const QRectF &door) const
     painter->setFont(labelFont);
     painter->setPen(QColor("#42596D"));
     painter->drawText(QRectF(81, 10, 50, 28), Qt::AlignVCenter,
-                      previewSizeText(locker.size));
+                      lockerSizeText(locker.size));
 
     painter->setPen(Qt::NoPen);
     painter->setBrush(QColor("#52687C"));
@@ -141,11 +124,11 @@ void DoorItem::paintFace(QPainter *painter, const QRectF &door) const
     painter->setBrush(QColor("#93A5B4"));
     painter->drawRoundedRect(QRectF(142, 30, 2.5, 25), 1, 1);
 
-    painter->setBrush(previewStatusColor(locker.status));
+    painter->setBrush(occupancyColor(locker.state.occupancy));
     painter->drawEllipse(QRectF(16, 60, 9, 9));
     painter->setPen(QColor("#253747"));
     painter->drawText(QRectF(32, 50, 90, 27), Qt::AlignVCenter,
-                      previewStatusText(locker.status));
+                      occupancyStateText(locker.state.occupancy));
 }
 
 QString DoorItem::feedbackText() const
@@ -159,7 +142,10 @@ QString DoorItem::feedbackText() const
     if (state.pending) {
         return tr("待应答");
     }
-    return state.open ? tr("开启") : tr("关闭");
+    if (state.open) {
+        return tr("开启");
+    }
+    return locker.state.door == DoorState::Unknown ? tr("未知") : tr("关闭");
 }
 
 void DoorItem::paintFeedback(QPainter *painter, const QRectF &door) const
@@ -179,11 +165,6 @@ void DoorItem::paintFeedback(QPainter *painter, const QRectF &door) const
         painter->setPen(QPen(fill, 2));
         painter->setBrush(Qt::NoBrush);
         painter->drawRoundedRect(door, 6, 6);
-    }
-    if (!state.offline && state.fault && locker.status == PreviewStatus::Fault
-        && openingAmount == 0) {
-        // 关门时原有状态已显示故障，只需补充边框提示。
-        return;
     }
     const QRectF flag(93, 52, 57, 23);
     painter->setPen(Qt::NoPen);

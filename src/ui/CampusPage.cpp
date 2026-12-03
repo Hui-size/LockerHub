@@ -1,5 +1,6 @@
 #include "CampusPage.h"
 #include "CabinetSelection.h"
+#include "../services/LockerService.h"
 #include "../widgets/CampusMapView.h"
 
 #include <QFormLayout>
@@ -8,9 +9,10 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QVBoxLayout>
+#include <algorithm>
 
-CampusPage::CampusPage(CabinetSelection *selection, QWidget *parent)
-    : QWidget(parent), selection(selection)
+CampusPage::CampusPage(CabinetSelection *selection, LockerService *service, QWidget *parent)
+    : QWidget(parent), selection(selection), service(service)
 {
     auto *page = new QVBoxLayout(this);
     page->setContentsMargins(0, 0, 0, 0);
@@ -43,9 +45,9 @@ CampusPage::CampusPage(CabinetSelection *selection, QWidget *parent)
     auto *mapLayout = new QVBoxLayout(mapPanel);
     mapLayout->setContentsMargins(0, 0, 0, 0);
     mapLayout->setSpacing(0);
-    auto *map = new CampusMapView(selection, mapPanel);
+    auto *map = new CampusMapView(selection, service, mapPanel);
     mapLayout->addWidget(map, 1);
-    auto *legend = new QLabel(tr("● 状态未知   ·   选择图钉查看柜机"), mapPanel);
+    auto *legend = new QLabel(tr("选择图钉查看柜机状态"), mapPanel);
     legend->setObjectName(QStringLiteral("campusLegend"));
     mapLayout->addWidget(legend);
     body->addWidget(mapPanel, 7);
@@ -72,10 +74,20 @@ CampusPage::CampusPage(CabinetSelection *selection, QWidget *parent)
     slotCount = new QLabel(detail);
     slotCount->setObjectName(QStringLiteral("mapLockerCount"));
     form->addRow(tr("格口数量"), slotCount);
-    form->addRow(tr("连接状态"), new QLabel(tr("未知"), detail));
-    form->addRow(tr("可用格口"), new QLabel(tr("未知"), detail));
-    form->addRow(tr("最近上报"), new QLabel(tr("暂无上报"), detail));
-    form->addRow(tr("告警"), new QLabel(tr("未知"), detail));
+    connection = new QLabel(detail);
+    connection->setObjectName(QStringLiteral("mapConnection"));
+    available = new QLabel(detail);
+    available->setObjectName(QStringLiteral("mapAvailable"));
+    reported = new QLabel(detail);
+    reported->setObjectName(QStringLiteral("mapReported"));
+    reported->setWordWrap(true);
+    faultCount = new QLabel(detail);
+    faultCount->setObjectName(QStringLiteral("mapFaultCount"));
+    form->addRow(tr("连接状态"), connection);
+    form->addRow(tr("可用格口"), available);
+    form->addRow(tr("故障格口"), faultCount);
+    form->addRow(tr("最近上报"), reported);
+    form->addRow(tr("告警"), new QLabel(tr("未接入"), detail));
     summary->addLayout(form);
     summary->addStretch();
 
@@ -90,6 +102,11 @@ CampusPage::CampusPage(CabinetSelection *selection, QWidget *parent)
     connect(zoomOut, &QPushButton::clicked, map, [map] { map->zoomBy(0.8); });
     connect(reset, &QPushButton::clicked, map, &CampusMapView::resetView);
     connect(selection, &CabinetSelection::changed, this, &CampusPage::updateSummary);
+    connect(service, &LockerService::cabinetChanged, this, [this](int index) {
+        if (index == this->selection->currentIndex()) {
+            updateSummary();
+        }
+    });
     connect(enter, &QPushButton::clicked, this, &CampusPage::enterCabinetRequested);
     updateSummary();
 }
@@ -99,5 +116,20 @@ void CampusPage::updateSummary()
     const auto *cabinet = selection->current();
     cabinetId->setText(cabinet ? cabinet->id : tr("未选柜机"));
     location->setText(cabinet ? cabinet->location : tr("暂无配置"));
-    slotCount->setText(cabinet ? QString::number(cabinet->lockerCount) : tr("未知"));
+    slotCount->setText(cabinet ? QString::number(cabinet->lockers.size()) : tr("未知"));
+    connection->setText(cabinet ? connectionStateText(cabinet->connection) : tr("未知"));
+    const auto count = cabinet ? service->availableCount(*cabinet) : std::nullopt;
+    const bool offline = cabinet && cabinet->connection == ConnectionState::Offline;
+    available->setText(count ? QString::number(*count) : (offline ? tr("不可用") : tr("未知")));
+    const QDateTime received = cabinet ? cabinet->receivedAt : QDateTime();
+    reported->setText(receivedAtText(received) + (offline && received.isValid() ? tr("（过期）") : QString()));
+    const bool healthKnown = cabinet && std::any_of(cabinet->lockers.cbegin(), cabinet->lockers.cend(),
+        [](const Locker &locker) { return locker.state.health != LockerHealth::Unknown; });
+    if (healthKnown) {
+        const auto faults = std::count_if(cabinet->lockers.cbegin(), cabinet->lockers.cend(),
+            [](const Locker &locker) { return locker.state.health == LockerHealth::Fault; });
+        faultCount->setText(QString::number(faults) + (offline ? tr("（过期）") : QString()));
+    } else {
+        faultCount->setText(tr("未知"));
+    }
 }

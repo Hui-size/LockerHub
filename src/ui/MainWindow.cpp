@@ -4,17 +4,20 @@
 #include "CampusPage.h"
 #include "PlaceholderPage.h"
 #include "ui_MainWindow.h"
+#include "../services/LockerService.h"
 
 #include <QButtonGroup>
 #include <QDateTime>
 #include <QLabel>
 #include <QPushButton>
 #include <QTimer>
+#include <algorithm>
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent),
       ui(std::make_unique<Ui::MainWindow>()),
-      selection(new CabinetSelection(this))
+      service(new LockerService(this)),
+      selection(new CabinetSelection(service, this))
 {
     ui->setupUi(this);
     setupNavigation();
@@ -25,8 +28,8 @@ MainWindow::~MainWindow() = default;
 
 void MainWindow::setupNavigation()
 {
-    auto *cabinetPage = new CabinetPage(selection, ui->pages);
-    auto *campusPage = new CampusPage(selection, ui->pages);
+    auto *cabinetPage = new CabinetPage(selection, service, ui->pages);
+    auto *campusPage = new CampusPage(selection, service, ui->pages);
     struct PageDefinition {
         const char *id;
         QString title;
@@ -86,13 +89,25 @@ void MainWindow::setupStatusBar()
     auto *online = new QLabel(tr("在线柜机：未知"), ui->statusBar);
     online->setObjectName(QStringLiteral("onlineStatus"));
     ui->statusBar->addWidget(online, 1);
+    connect(service, &LockerService::cabinetChanged, online, [this, online] {
+        const auto &cabinets = service->cabinets();
+        const auto onlineCount = std::count_if(cabinets.cbegin(), cabinets.cend(),
+            [](const Cabinet &cabinet) { return cabinet.connection == ConnectionState::Online; });
+        const auto unknownCount = std::count_if(cabinets.cbegin(), cabinets.cend(),
+            [](const Cabinet &cabinet) { return cabinet.connection == ConnectionState::Unknown; });
+        if (unknownCount == cabinets.size()) {
+            online->setText(tr("在线柜机：未知"));
+        } else {
+            online->setText(tr("在线柜机：%1/%2").arg(onlineCount).arg(cabinets.size()));
+        }
+    });
 
     auto *current = new QLabel(ui->statusBar);
     current->setObjectName(QStringLiteral("cabinetStatus"));
     ui->statusBar->addWidget(current, 1);
     const auto updateCurrent = [this, current] {
         const auto *cabinet = selection->current();
-        current->setText(cabinet ? tr("当前柜机：%1（预览）").arg(cabinet->id)
+        current->setText(cabinet ? tr("当前柜机：%1").arg(cabinet->id)
                                  : tr("当前柜机：未选择"));
     };
     connect(selection, &CabinetSelection::changed, current, updateCurrent);

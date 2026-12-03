@@ -1,19 +1,11 @@
 #ifndef LOCKERHUB_DOORITEM_H
 #define LOCKERHUB_DOORITEM_H
 
+#include "../models/LockerDomain.h"
+
 #include <QGraphicsObject>
 
 class QPropertyAnimation;
-
-enum class PreviewStatus { Available, Occupied, Fault, Unknown };
-enum class PreviewSize { Small, Medium, Large };
-
-struct LockerPreview
-{
-    int number;
-    PreviewSize size;
-    PreviewStatus status;
-};
 
 struct DoorVisualState
 {
@@ -23,18 +15,13 @@ struct DoorVisualState
     bool offline = false;
 };
 
-QString previewSizeText(PreviewSize size);
-QString previewStatusText(PreviewStatus status);
-QColor previewStatusColor(PreviewStatus status);
-QString previewLockerId(int number, const QString &cabinetId = QStringLiteral("A01"));
-
 class DoorItem : public QGraphicsObject
 {
     Q_OBJECT
     Q_PROPERTY(qreal opening READ opening WRITE setOpening)
 
 public:
-    explicit DoorItem(LockerPreview locker, QGraphicsItem *parent = nullptr);
+    explicit DoorItem(const Locker &locker, QGraphicsItem *parent = nullptr);
 
     int number() const { return locker.number; }
     qreal opening() const { return openingAmount; }
@@ -44,7 +31,7 @@ public:
     void paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *widget) override;
     void setSelectedDoor(bool selected);
     void setKeyboardTarget(bool target);
-    void setCabinetId(const QString &id);
+    void updateLocker(const Locker &locker, bool offline, bool animate);
     void setVisualState(DoorVisualState target);
     void resetVisualState(DoorVisualState target = {});
 
@@ -62,7 +49,7 @@ private:
     void paintFace(QPainter *painter, const QRectF &door) const;
     void paintFeedback(QPainter *painter, const QRectF &door) const;
 
-    LockerPreview locker;
+    Locker locker;
     DoorVisualState state;
     QPropertyAnimation *animation;
     qreal openingAmount = 0;
