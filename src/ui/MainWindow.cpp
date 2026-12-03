@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "CabinetPage.h"
 #include "PlaceholderPage.h"
 #include "ui_MainWindow.h"
 
@@ -28,7 +29,7 @@ void MainWindow::setupNavigation()
     };
 
     const PageDefinition pages[] = {
-        {"cabinet", tr("柜机控制"), tr("在这里选择柜机、查看格口状态和操作柜门。")},
+        {"cabinet", tr("柜机控制"), {}},
         {"campus", tr("校园分布"), tr("在虚构校园地图中选择柜机，并跳转到柜机控制。")},
         {"parcels", tr("存取件"), tr("按步骤办理存件和取件，并查看处理状态。")},
         {"records", tr("运营记录"), tr("查询包裹记录与柜机操作记录。")},
@@ -41,7 +42,9 @@ void MainWindow::setupNavigation()
 
     for (const auto &definition : pages) {
         const QString id = QString::fromLatin1(definition.id);
-        auto *page = new PlaceholderPage(definition.title, definition.description, ui->pages);
+        QWidget *page = id == QStringLiteral("cabinet")
+            ? static_cast<QWidget *>(new CabinetPage(ui->pages))
+            : new PlaceholderPage(definition.title, definition.description, ui->pages);
         page->setObjectName(id + QStringLiteral("Page"));
         const int index = ui->pages->addWidget(page);
 

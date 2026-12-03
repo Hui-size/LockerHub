@@ -89,3 +89,69 @@ QStatusBar#statusBar::item {
 QStatusBar#statusBar QLabel {
     padding: 0 16px;
 }
+
+QLabel#cabinetTitle {
+    color: #142B40;
+    font-size: 24px;
+    font-weight: bold;
+}
+
+QLabel#previewBadge {
+    color: #0F5954;
+    background: #DBF2EE;
+    border: 1px solid #84C9C0;
+    border-radius: 4px;
+    padding: 4px 8px;
+    font-weight: bold;
+}
+
+QFrame#cabinetDetailPanel {
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-top: 4px solid #0F766E;
+    border-radius: 4px;
+}
+
+QLabel#detailTitle {
+    color: #142B40;
+    font-size: 20px;
+    font-weight: bold;
+}
+
+QLabel#detailLockerId {
+    color: #0F766E;
+    font-family: Consolas;
+    font-size: 30px;
+    font-weight: bold;
+}
+
+QLabel#detailHint {
+    color: #42596D;
+    font-size: 14px;
+}
+
+QFrame#touchScreen {
+    background: #132A40;
+    border: 2px solid #668A9C;
+    border-radius: 10px;
+}
+
+QLabel#touchTitle {
+    color: #F1F8FC;
+    font-size: 23px;
+    font-weight: bold;
+}
+
+QLabel#touchStatus {
+    color: #A7C0CE;
+    font-size: 17px;
+}
+
+QFrame#touchScreen QPushButton:disabled {
+    color: #B7CBD8;
+    background: #29455B;
+    border: 1px solid #627F93;
+    border-radius: 5px;
+    min-height: 39px;
+    font-size: 18px;
+}
