@@ -5,8 +5,12 @@ TARGET = LockerHub
 
 SOURCES += \
     src/main.cpp \
-    src/ui/MainWindow.cpp
+    src/ui/MainWindow.cpp \
+    src/ui/PlaceholderPage.cpp
 
-HEADERS += src/ui/MainWindow.h
+HEADERS += \
+    src/ui/MainWindow.h \
+    src/ui/PlaceholderPage.h
+
 FORMS += src/ui/MainWindow.ui
-DISTFILES += resources/lockerhub.qrc
+RESOURCES += resources/lockerhub.qrc

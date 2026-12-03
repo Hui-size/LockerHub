@@ -1,3 +1,5 @@
 <RCC>
- <qresource prefix="/lockerhub"/>
+ <qresource prefix="/lockerhub">
+  <file>theme.qss</file>
+ </qresource>
 </RCC>

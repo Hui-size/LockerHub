@@ -5,6 +5,8 @@
 
 #include <memory>
 
+class QLabel;
+
 namespace Ui {
 class MainWindow;
 }
@@ -16,7 +18,12 @@ public:
     ~MainWindow() override;
 
 private:
+    void setupNavigation();
+    void setupStatusBar();
+    void updateClock();
+
     std::unique_ptr<Ui::MainWindow> ui;
+    QLabel *clockLabel = nullptr;
 };
 
 #endif

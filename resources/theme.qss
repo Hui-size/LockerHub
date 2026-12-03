@@ -1,0 +1,91 @@
+QMainWindow, QWidget#workspace {
+    background: #EDF1F5;
+    color: #253747;
+}
+
+QFrame#masthead, QFrame#navigationBand {
+    background: #142B40;
+}
+
+QLabel#brandLabel {
+    color: #FFFFFF;
+    font-size: 24px;
+    font-weight: bold;
+}
+
+QLabel#serviceStatus {
+    color: #E2E8F0;
+    background: #253747;
+    border: 1px solid #65778A;
+    border-radius: 4px;
+    padding: 4px 8px;
+}
+
+QFrame#navigationBand QPushButton {
+    color: #DCE6F0;
+    background: transparent;
+    border: 1px solid transparent;
+    border-bottom: 3px solid transparent;
+    padding: 8px 16px;
+    min-height: 24px;
+    font-size: 14px;
+    font-weight: bold;
+}
+
+QFrame#navigationBand QPushButton:hover {
+    background: #253747;
+}
+
+QFrame#navigationBand QPushButton:checked {
+    color: #FFFFFF;
+    background: #0F766E;
+    border-bottom-color: #99F6E4;
+}
+
+QFrame#navigationBand QPushButton:focus {
+    border-top-color: #99F6E4;
+    border-left-color: #99F6E4;
+    border-right-color: #99F6E4;
+}
+
+QFrame#workspaceSurface {
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-top: 4px solid #0F766E;
+    border-radius: 4px;
+}
+
+QLabel#pageTitle {
+    color: #142B40;
+    font-size: 28px;
+    font-weight: bold;
+}
+
+QLabel#pageDescription {
+    color: #42596D;
+    font-size: 14px;
+}
+
+QLabel#pageStatus {
+    color: #42596D;
+    background: #EDF1F5;
+    border: 1px dashed #94A3B8;
+    border-radius: 4px;
+    padding: 8px 16px;
+    font-size: 14px;
+}
+
+QStatusBar#statusBar {
+    color: #253747;
+    background: #DFE7EF;
+    border-top: 1px solid #CBD5E1;
+    min-height: 32px;
+}
+
+QStatusBar#statusBar::item {
+    border: none;
+}
+
+QStatusBar#statusBar QLabel {
+    padding: 0 16px;
+}
