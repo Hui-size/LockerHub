@@ -174,3 +174,68 @@ QFrame#touchScreen QPushButton:disabled {
     min-height: 39px;
     font-size: 18px;
 }
+
+QFrame#campusMapPanel {
+    background: #EAF0E5;
+    border: 1px solid #CDDCCB;
+}
+
+QLabel#campusLegend {
+    color: #42596D;
+    background: #F5F8F2;
+    border-top: 1px solid #CDDCCB;
+    padding: 8px 16px;
+}
+
+QPushButton[campusPin="true"] {
+    background: #FFFFFF;
+    color: #142B40;
+    border: 2px solid #8DA1A8;
+    border-radius: 12px;
+    font-size: 15px;
+    font-weight: bold;
+}
+
+QPushButton[campusPin="true"]:checked {
+    background: #DBF2EE;
+    color: #0F5954;
+    border-color: #0F766E;
+}
+
+QPushButton[campusPin="true"]:hover, QPushButton[campusPin="true"]:focus {
+    border-color: #0F766E;
+    background: #C6ECE4;
+}
+
+QLabel#mapCabinetId {
+    color: #0F766E;
+    font-family: Consolas;
+    font-size: 32px;
+    font-weight: bold;
+}
+
+QLabel#mapCabinetLocation {
+    color: #42596D;
+    font-size: 15px;
+    font-weight: bold;
+}
+
+QPushButton#enterCabinetButton {
+    background: #0F766E;
+    color: #FFFFFF;
+    border: 2px solid #0F766E;
+    border-radius: 4px;
+    padding: 8px 16px;
+    font-weight: bold;
+}
+
+QPushButton#enterCabinetButton:hover, QPushButton#enterCabinetButton:focus {
+    background: #0F5954;
+    border-color: #65C4B4;
+}
+
+QPushButton#enterCabinetButton:disabled {
+    background: #EDF1F5;
+    color: #65778A;
+    border-color: #CBD5E1;
+}

@@ -1,0 +1,7 @@
+{
+  "cabinets": [
+    { "id": "A01", "location": "宿舍东区", "x": 640, "y": 139, "lockerCount": 12 },
+    { "id": "B01", "location": "第一食堂", "x": 432, "y": 371, "lockerCount": 12 },
+    { "id": "C01", "location": "教学楼西区", "x": 172, "y": 178, "lockerCount": 12 }
+  ]
+}

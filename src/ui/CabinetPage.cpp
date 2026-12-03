@@ -1,12 +1,15 @@
 #include "CabinetPage.h"
+#include "CabinetSelection.h"
 #include "DoorPreviewDialog.h"
 #include "../widgets/CabinetView.h"
 
 #include <QFormLayout>
+#include <QComboBox>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
@@ -55,8 +58,8 @@ QWidget *createLegend(QWidget *parent)
 
 } // namespace
 
-CabinetPage::CabinetPage(QWidget *parent)
-    : QWidget(parent)
+CabinetPage::CabinetPage(CabinetSelection *selection, QWidget *parent)
+    : QWidget(parent), selection(selection)
 {
     auto *page = new QVBoxLayout(this);
     page->setContentsMargins(0, 0, 0, 0);
@@ -64,8 +67,17 @@ CabinetPage::CabinetPage(QWidget *parent)
 
     auto *header = new QHBoxLayout;
     header->setSpacing(16);
-    header->addWidget(namedLabel(tr("A01 · 宿舍东区"), QStringLiteral("cabinetTitle"), this));
+    title = namedLabel({}, QStringLiteral("cabinetTitle"), this);
+    header->addWidget(title);
     header->addWidget(namedLabel(tr("UI 测试数据"), QStringLiteral("previewBadge"), this));
+    chooser = new QComboBox(this);
+    chooser->setObjectName(QStringLiteral("cabinetChooser"));
+    chooser->setAccessibleName(tr("切换柜机"));
+    chooser->setToolTip(tr("切换预览柜机"));
+    for (const auto &cabinet : selection->cabinets()) {
+        chooser->addItem(cabinet.id);
+    }
+    header->addWidget(chooser);
     header->addStretch();
     header->addWidget(createLegend(this));
     auto *preview = new QPushButton(tr("动画组件预览…"), this);
@@ -81,7 +93,7 @@ CabinetPage::CabinetPage(QWidget *parent)
 
     auto *body = new QHBoxLayout;
     body->setSpacing(16);
-    auto *view = new CabinetView(Lockers, this);
+    view = new CabinetView(Lockers, this);
     body->addWidget(view, 7);
 
     auto *detailPanel = new QFrame(this);
@@ -107,6 +119,23 @@ CabinetPage::CabinetPage(QWidget *parent)
     details->addWidget(createDetails(details));
 
     connect(view, &CabinetView::doorSelected, this, &CabinetPage::showDetails);
+    connect(chooser, &QComboBox::currentIndexChanged, selection, &CabinetSelection::select);
+    connect(selection, &CabinetSelection::changed, this, &CabinetPage::updateCabinet);
+    updateCabinet();
+}
+
+void CabinetPage::updateCabinet()
+{
+    const auto *cabinet = selection->current();
+    const QSignalBlocker blocker(chooser);
+    chooser->setCurrentIndex(selection->currentIndex());
+    title->setText(cabinet ? QStringLiteral("%1 · %2").arg(cabinet->id, cabinet->location)
+                           : tr("无柜机配置"));
+    view->setVisible(cabinet != nullptr);
+    if (cabinet) {
+        view->setCabinetId(cabinet->id);
+    }
+    details->setCurrentIndex(0);
 }
 
 QWidget *CabinetPage::createDetails(QWidget *parent)
@@ -144,7 +173,7 @@ void CabinetPage::showDetails(int number)
     const auto &locker = Lockers.at(number - 1);
     const bool normal = locker.status == PreviewStatus::Available
         || locker.status == PreviewStatus::Occupied;
-    lockerId->setText(previewLockerId(number));
+    lockerId->setText(previewLockerId(number, selection->current()->id));
     sizeValue->setText(previewSizeText(locker.size));
     occupancyValue->setText(normal ? previewStatusText(locker.status) : tr("未知"));
     doorValue->setText(normal ? tr("关闭") : tr("未知"));

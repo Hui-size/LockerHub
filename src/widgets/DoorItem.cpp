@@ -40,23 +40,28 @@ QColor previewStatusColor(PreviewStatus status)
     return {};
 }
 
-QString previewLockerId(int number)
+QString previewLockerId(int number, const QString &cabinetId)
 {
-    return QStringLiteral("A01-%1").arg(number, 2, 10, QLatin1Char('0'));
+    return QStringLiteral("%1-%2").arg(cabinetId).arg(number, 2, 10, QLatin1Char('0'));
 }
 
 DoorItem::DoorItem(LockerPreview locker, QGraphicsItem *parent)
     : QGraphicsObject(parent), locker(locker),
       animation(new QPropertyAnimation(this, "opening", this))
 {
-    state.fault = locker.status == PreviewStatus::Fault;
     animation->setEasingCurve(QEasingCurve::InOutCubic);
-    setObjectName(previewLockerId(locker.number));
     setAcceptHoverEvents(true);
     setAcceptedMouseButtons(Qt::LeftButton);
     setCursor(Qt::PointingHandCursor);
+    setCabinetId(QStringLiteral("A01"));
+}
+
+void DoorItem::setCabinetId(const QString &id)
+{
+    setObjectName(previewLockerId(locker.number, id));
     setToolTip(QStringLiteral("%1 · %2 · %3").arg(
         objectName(), previewSizeText(locker.size), previewStatusText(locker.status)));
+    resetVisualState({false, false, locker.status == PreviewStatus::Fault, false});
 }
 
 QRectF DoorItem::boundingRect() const

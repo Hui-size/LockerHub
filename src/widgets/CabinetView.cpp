@@ -25,7 +25,7 @@ void addRoundedRect(QGraphicsScene &scene, const QRectF &rect, qreal radius,
     scene.addPath(outline, pen, brush)->setAcceptedMouseButtons(Qt::NoButton);
 }
 
-void drawCabinet(QGraphicsScene &scene)
+QGraphicsSimpleTextItem *drawCabinet(QGraphicsScene &scene)
 {
     addRoundedRect(scene, QRectF(22, 24, 793, 451), 15, QColor("#C5D1DD"));
     addRoundedRect(scene, QRectF(65, 434, 88, 36), 4, QColor("#253747"));
@@ -39,13 +39,14 @@ void drawCabinet(QGraphicsScene &scene)
     addRoundedRect(scene, QRectF(25, 49, 773, 5), 2, QColor("#536B7E"));
     addRoundedRect(scene, QRectF(386, 63, 227, 368), 8, QColor("#344C5E"));
 
-    auto *cabinetId = scene.addSimpleText(QStringLiteral("LOCKERHUB    /    A01"));
+    auto *cabinetId = scene.addSimpleText(QString());
     QFont font(QStringLiteral("Consolas"));
     font.setPixelSize(16);
     font.setBold(true);
     cabinetId->setFont(font);
     cabinetId->setBrush(QColor("#D8E4EE"));
     cabinetId->setPos(33, 29);
+    return cabinetId;
 }
 
 QWidget *buildTouchPanel()
@@ -84,7 +85,6 @@ CabinetView::CabinetView(const PreviewLockers &lockers, QWidget *parent)
     : QGraphicsView(parent)
 {
     setObjectName(QStringLiteral("cabinetView"));
-    setAccessibleName(tr("A01 柜门预览"));
     setAccessibleDescription(tr("用方向键移动焦点，按回车或空格查看格口详情。"));
     setFocusPolicy(Qt::StrongFocus);
     setFrameShape(QFrame::NoFrame);
@@ -96,7 +96,7 @@ CabinetView::CabinetView(const PreviewLockers &lockers, QWidget *parent)
 
     auto *cabinetScene = new QGraphicsScene(QRectF(0, 0, 827, 485), this);
     setScene(cabinetScene);
-    drawCabinet(*cabinetScene);
+    cabinetLabel = drawCabinet(*cabinetScene);
     auto *screen = cabinetScene->addWidget(buildTouchPanel());
     screen->setPos(397, 126);
 
@@ -110,6 +110,25 @@ CabinetView::CabinetView(const PreviewLockers &lockers, QWidget *parent)
             setFocus(Qt::MouseFocusReason);
             selectDoor(index);
         });
+    }
+    setCabinetId(QStringLiteral("A01"));
+}
+
+void CabinetView::setCabinetId(const QString &id)
+{
+    if (cabinetId == id) {
+        return;
+    }
+    cabinetId = id;
+    cabinetLabel->setText(QStringLiteral("LOCKERHUB    /    %1").arg(cabinetId));
+    setAccessibleName(tr("%1 柜门预览").arg(cabinetId));
+    if (selectedIndex >= 0) {
+        doors.at(selectedIndex)->setSelectedDoor(false);
+        selectedIndex = -1;
+    }
+    setKeyboardIndex(0);
+    for (auto *door : doors) {
+        door->setCabinetId(cabinetId);
     }
 }
 

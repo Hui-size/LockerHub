@@ -1,5 +1,7 @@
 #include "MainWindow.h"
 #include "CabinetPage.h"
+#include "CabinetSelection.h"
+#include "CampusPage.h"
 #include "PlaceholderPage.h"
 #include "ui_MainWindow.h"
 
@@ -11,7 +13,8 @@
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent),
-      ui(std::make_unique<Ui::MainWindow>())
+      ui(std::make_unique<Ui::MainWindow>()),
+      selection(new CabinetSelection(this))
 {
     ui->setupUi(this);
     setupNavigation();
@@ -22,15 +25,18 @@ MainWindow::~MainWindow() = default;
 
 void MainWindow::setupNavigation()
 {
+    auto *cabinetPage = new CabinetPage(selection, ui->pages);
+    auto *campusPage = new CampusPage(selection, ui->pages);
     struct PageDefinition {
         const char *id;
         QString title;
         QString description;
+        QWidget *content = nullptr;
     };
 
     const PageDefinition pages[] = {
-        {"cabinet", tr("柜机控制"), {}},
-        {"campus", tr("校园分布"), tr("在虚构校园地图中选择柜机，并跳转到柜机控制。")},
+        {"cabinet", tr("柜机控制"), {}, cabinetPage},
+        {"campus", tr("校园分布"), {}, campusPage},
         {"parcels", tr("存取件"), tr("按步骤办理存件和取件，并查看处理状态。")},
         {"records", tr("运营记录"), tr("查询包裹记录与柜机操作记录。")},
         {"alerts", tr("异常事件"), tr("查看告警进展，并定位相关柜机或格口。")},
@@ -42,9 +48,10 @@ void MainWindow::setupNavigation()
 
     for (const auto &definition : pages) {
         const QString id = QString::fromLatin1(definition.id);
-        QWidget *page = id == QStringLiteral("cabinet")
-            ? static_cast<QWidget *>(new CabinetPage(ui->pages))
-            : new PlaceholderPage(definition.title, definition.description, ui->pages);
+        QWidget *page = definition.content;
+        if (!page) {
+            page = new PlaceholderPage(definition.title, definition.description, ui->pages);
+        }
         page->setObjectName(id + QStringLiteral("Page"));
         const int index = ui->pages->addWidget(page);
 
@@ -57,6 +64,9 @@ void MainWindow::setupNavigation()
     }
 
     ui->navigationLayout->addStretch();
+    connect(campusPage, &CampusPage::enterCabinetRequested, this, [this, cabinetPage] {
+        ui->pages->setCurrentWidget(cabinetPage);
+    });
     connect(navigation, &QButtonGroup::idClicked, ui->pages, &QStackedWidget::setCurrentIndex);
     connect(ui->pages, &QStackedWidget::currentChanged, navigation, [navigation](int index) {
         if (auto *button = navigation->button(index)) {
@@ -77,9 +87,16 @@ void MainWindow::setupStatusBar()
     online->setObjectName(QStringLiteral("onlineStatus"));
     ui->statusBar->addWidget(online, 1);
 
-    auto *current = new QLabel(tr("当前柜机：未选择"), ui->statusBar);
+    auto *current = new QLabel(ui->statusBar);
     current->setObjectName(QStringLiteral("cabinetStatus"));
     ui->statusBar->addWidget(current, 1);
+    const auto updateCurrent = [this, current] {
+        const auto *cabinet = selection->current();
+        current->setText(cabinet ? tr("当前柜机：%1（预览）").arg(cabinet->id)
+                                 : tr("当前柜机：未选择"));
+    };
+    connect(selection, &CabinetSelection::changed, current, updateCurrent);
+    updateCurrent();
 
     auto *tcp = new QLabel(tr("TCP 监听：未启动"), ui->statusBar);
     tcp->setObjectName(QStringLiteral("tcpStatus"));

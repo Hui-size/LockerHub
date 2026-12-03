@@ -26,7 +26,7 @@ struct DoorVisualState
 QString previewSizeText(PreviewSize size);
 QString previewStatusText(PreviewStatus status);
 QColor previewStatusColor(PreviewStatus status);
-QString previewLockerId(int number);
+QString previewLockerId(int number, const QString &cabinetId = QStringLiteral("A01"));
 
 class DoorItem : public QGraphicsObject
 {
@@ -44,6 +44,7 @@ public:
     void paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *widget) override;
     void setSelectedDoor(bool selected);
     void setKeyboardTarget(bool target);
+    void setCabinetId(const QString &id);
     void setVisualState(DoorVisualState target);
     void resetVisualState(DoorVisualState target = {});
 

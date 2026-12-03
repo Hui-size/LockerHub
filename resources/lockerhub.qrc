@@ -1,5 +1,6 @@
 <RCC>
  <qresource prefix="/lockerhub">
   <file>theme.qss</file>
+  <file>campus.json</file>
  </qresource>
 </RCC>

@@ -6,6 +6,7 @@
 #include <memory>
 
 class QLabel;
+class CabinetSelection;
 
 namespace Ui {
 class MainWindow;
@@ -23,6 +24,7 @@ private:
     void updateClock();
 
     std::unique_ptr<Ui::MainWindow> ui;
+    CabinetSelection *selection;
     QLabel *clockLabel = nullptr;
 };
 
