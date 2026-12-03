@@ -130,6 +130,25 @@ QLabel#detailHint {
     font-size: 14px;
 }
 
+QPushButton#doorPreviewButton {
+    background: #FFFFFF;
+    color: #0F5954;
+    border: 1px solid #84C9C0;
+    border-radius: 4px;
+    padding: 6px 12px;
+    font-weight: bold;
+}
+
+QPushButton#doorPreviewButton:hover, QPushButton#doorPreviewButton:focus {
+    background: #DBF2EE;
+    border-color: #0F766E;
+}
+
+QLabel#previewFeedback {
+    color: #142B40;
+    font-weight: bold;
+}
+
 QFrame#touchScreen {
     background: #132A40;
     border: 2px solid #668A9C;

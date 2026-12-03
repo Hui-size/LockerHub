@@ -1,10 +1,12 @@
 #include "CabinetPage.h"
+#include "DoorPreviewDialog.h"
 #include "../widgets/CabinetView.h"
 
 #include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPushButton>
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
@@ -66,6 +68,15 @@ CabinetPage::CabinetPage(QWidget *parent)
     header->addWidget(namedLabel(tr("UI 测试数据"), QStringLiteral("previewBadge"), this));
     header->addStretch();
     header->addWidget(createLegend(this));
+    auto *preview = new QPushButton(tr("动画组件预览…"), this);
+    preview->setObjectName(QStringLiteral("doorPreviewButton"));
+    header->addWidget(preview);
+    connect(preview, &QPushButton::clicked, this, [this] {
+        auto *dialog = new DoorPreviewDialog(this);
+        dialog->setWindowModality(Qt::WindowModal);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->show();
+    });
     page->addLayout(header);
 
     auto *body = new QHBoxLayout;

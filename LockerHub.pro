@@ -8,6 +8,7 @@ SOURCES += \
     src/ui/MainWindow.cpp \
     src/ui/PlaceholderPage.cpp \
     src/ui/CabinetPage.cpp \
+    src/ui/DoorPreviewDialog.cpp \
     src/widgets/CabinetView.cpp \
     src/widgets/DoorItem.cpp
 
@@ -15,6 +16,7 @@ HEADERS += \
     src/ui/MainWindow.h \
     src/ui/PlaceholderPage.h \
     src/ui/CabinetPage.h \
+    src/ui/DoorPreviewDialog.h \
     src/widgets/CabinetView.h \
     src/widgets/DoorItem.h
 
