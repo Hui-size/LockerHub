@@ -42,3 +42,6 @@ qrc_*.cpp
 !/tests/**/*.sqlite3
 !/tests/**/*.db
 !/tests/**/*.log
+
+# Office 工作簿锁文件
+~$*.xlsx
