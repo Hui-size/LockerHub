@@ -1,0 +1,44 @@
+# Qt Creator 项目设置
+.qtcreator/
+*.pro.user*
+*.pro.shared
+
+# qmake 和本地构建产物
+build/
+build-*/
+debug/
+release/
+.qmake.stash
+.qmake.cache
+Makefile
+Makefile.Debug
+Makefile.Release
+moc_*.cpp
+moc_*.h
+moc_predefs.h
+*.moc
+ui_*.h
+qrc_*.cpp
+*.o
+*.obj
+*.exe
+*.dll
+
+# 运行数据库和日志，保留 tests 下的测试数据
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite-journal
+*.sqlite3-journal
+*.db-journal
+*.sqlite-wal
+*.sqlite3-wal
+*.db-wal
+*.sqlite-shm
+*.sqlite3-shm
+*.db-shm
+*.log
+!/tests/**/*.sqlite
+!/tests/**/*.sqlite3
+!/tests/**/*.db
+!/tests/**/*.log

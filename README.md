@@ -1,0 +1,48 @@
+# LockerHub · 校园智能柜
+
+LockerHub（智能快递柜状态监控与管理系统）是基于 Qt Widgets 的校园快递柜课程设计。项目使用软件模拟柜机，界面方案以可交互的实体快递柜控制台为主，结合虚构校园地图。
+
+## 当前状态
+
+主程序已能通过 qmake 构建并启动。当前窗口显示正式题名和初始化成功提示，默认 1280×800，最小 1024×640。柜机控制台、校园地图、独立模拟器、TCP 通信、SQLite 业务库、存取件和告警均列在后续开发计划中。
+
+## 开发环境
+
+- Windows、Qt Creator 20.0.1。
+- Qt 6.10.3 MinGW 64-bit、MinGW GCC/G++ 13.1.0、C++17。
+- qmake 和 mingw32-make。主工程配置 Qt Core、Gui、Widgets、Network、SQL 模块。
+
+## 用 Qt Creator 打开并运行
+
+1. 双击项目根目录的 [LockerHub.pro](LockerHub.pro)。如系统文件关联未生效，从 Qt Creator 的“打开文件或项目”选择同一个文件。
+2. 选择 **Desktop Qt 6.10.3 MinGW 64-bit**，使用 **Debug**，将构建目录设在源码树之外，例如 F:\Codex\huancun\LockerHub\build-main-debug。
+3. 按 Ctrl+B 构建、Ctrl+R 运行。检查窗口题名和初始化提示后关闭窗口。
+
+## 用 PowerShell 构建
+
+下列路径对应本机已验证的安装。其他电脑将工程路径、Qt SDK 和 MinGW 路径替换为实际值。
+
+```powershell
+$project = 'F:\QT\LockerHub\LockerHub.pro'
+$qt = 'F:\QT\qt\6.10.3\mingw_64\bin'
+$mingw = 'F:\QT\qt\Tools\mingw1310_64\bin'
+$build = 'F:\Codex\huancun\LockerHub\build-main-debug'
+$env:Path = "$qt;$mingw;$env:Path"
+New-Item -ItemType Directory -Path $build -Force | Out-Null
+Push-Location -LiteralPath $build
+try {
+    & "$qt\qmake.exe" $project -spec win32-g++ CONFIG+=debug
+    if ($LASTEXITCODE -ne 0) { throw 'qmake failed' }
+    & "$mingw\mingw32-make.exe" -j2 debug
+    if ($LASTEXITCODE -ne 0) { throw 'mingw32-make failed' }
+    & '.\debug\LockerHub.exe'
+} finally {
+    Pop-Location
+}
+```
+
+## 开发文档
+
+- [全流程开发任务书](docs/LockerHub_全流程开发任务书.md)
+- [32 项任务进度](docs/PROGRESS.md)
+- [逐项开发记录](docs/开发记录/)
