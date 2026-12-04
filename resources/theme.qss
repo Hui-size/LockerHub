@@ -13,12 +13,31 @@ QLabel#brandLabel {
     font-weight: bold;
 }
 
-QLabel#serviceStatus {
+QLabel#serviceStatus, QLabel#databaseStatus {
     color: #E2E8F0;
     background: #253747;
     border: 1px solid #65778A;
     border-radius: 4px;
     padding: 4px 8px;
+}
+
+QLabel#databaseStatus[ready="true"] {
+    color: #D5F5ED;
+    background: #15524D;
+    border-color: #559589;
+}
+
+QLabel#databaseStatus[ready="false"] {
+    color: #FEE2E2;
+    background: #742C35;
+    border-color: #E29AA1;
+}
+
+QLabel#databaseError {
+    color: #7F1D1D;
+    background: #FEF2F2;
+    border: 1px solid #FCA5A5;
+    padding: 8px 12px;
 }
 
 QFrame#navigationBand QPushButton {

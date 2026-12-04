@@ -4,27 +4,52 @@
 #include "CampusPage.h"
 #include "PlaceholderPage.h"
 #include "ui_MainWindow.h"
+#include "../database/DatabaseManager.h"
 #include "../services/LockerService.h"
 
 #include <QButtonGroup>
 #include <QDateTime>
+#include <QDir>
 #include <QLabel>
 #include <QPushButton>
 #include <QTimer>
 #include <algorithm>
 
-MainWindow::MainWindow(QWidget *parent)
+MainWindow::MainWindow(const QString &databaseFile, QWidget *parent)
     : QMainWindow(parent),
       ui(std::make_unique<Ui::MainWindow>()),
+      database(std::make_unique<DatabaseManager>()),
       service(new LockerService(this)),
       selection(new CabinetSelection(service, this))
 {
     ui->setupUi(this);
     setupNavigation();
     setupStatusBar();
+    setupDatabase(databaseFile);
 }
 
 MainWindow::~MainWindow() = default;
+
+void MainWindow::setupDatabase(const QString &filePath)
+{
+    const bool ready = database->open(filePath, service->cabinets());
+    auto *indicator = new QLabel(ready ? tr("数据库就绪") : tr("数据库不可用"), ui->masthead);
+    indicator->setObjectName(QStringLiteral("databaseStatus"));
+    indicator->setProperty("ready", ready);
+    if (ready) {
+        indicator->setToolTip(QDir::toNativeSeparators(filePath));
+    }
+    ui->mastheadLayout->insertWidget(ui->mastheadLayout->count() - 1, indicator);
+
+    if (!ready) {
+        auto *message = new QLabel(tr("数据库初始化失败：%1").arg(database->errorText()), ui->workspace);
+        message->setObjectName(QStringLiteral("databaseError"));
+        message->setTextFormat(Qt::PlainText);
+        message->setWordWrap(true);
+        message->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        ui->workspaceLayout->insertWidget(0, message);
+    }
+}
 
 void MainWindow::setupNavigation()
 {

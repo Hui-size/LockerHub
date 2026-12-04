@@ -2,5 +2,6 @@
  <qresource prefix="/lockerhub">
   <file>theme.qss</file>
   <file>campus.json</file>
+  <file alias="database/schema_v1.sql">../src/database/sql/schema_v1.sql</file>
  </qresource>
 </RCC>
