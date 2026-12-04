@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/simulator">
+        <file alias="campus.json">../resources/campus.json</file>
+    </qresource>
+</RCC>

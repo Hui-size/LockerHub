@@ -1,0 +1,49 @@
+#pragma once
+
+#include "SnapshotStore.h"
+
+#include <QMainWindow>
+
+class CabinetSession;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QPlainTextEdit;
+class QPushButton;
+class QSpinBox;
+class QTableWidget;
+
+class SimulatorWindow : public QMainWindow
+{
+    Q_OBJECT
+
+public:
+    explicit SimulatorWindow(const QString &snapshotPath);
+
+private:
+    void buildUi();
+    void updateControls();
+    void showCabinet();
+    void showLocker();
+    void applyState();
+    void resetState();
+    void log(const QString &text);
+
+    SnapshotStore store;
+    QList<CabinetSession *> devices;
+    QComboBox *cabinet = nullptr;
+    QTableWidget *table = nullptr;
+    QLineEdit *host = nullptr;
+    QSpinBox *port = nullptr;
+    QLabel *connection = nullptr;
+    QLabel *notice = nullptr;
+    QPushButton *toggle = nullptr;
+    QPushButton *connectAll = nullptr;
+    QPushButton *disconnectAll = nullptr;
+    QPushButton *apply = nullptr;
+    QPushButton *reset = nullptr;
+    QComboBox *door = nullptr;
+    QComboBox *occupancy = nullptr;
+    QComboBox *health = nullptr;
+    QPlainTextEdit *activity = nullptr;
+};

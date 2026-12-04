@@ -1,0 +1,297 @@
+#include "SimulatorWindow.h"
+
+#include "CabinetSession.h"
+
+#include <QComboBox>
+#include <QDateTime>
+#include <QFormLayout>
+#include <QFrame>
+#include <QGroupBox>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QTableWidget>
+#include <QVBoxLayout>
+#include <algorithm>
+
+SimulatorWindow::SimulatorWindow(const QString &snapshotPath)
+    : store(snapshotPath)
+{
+    buildUi();
+    for (const auto &item : store.cabinets()) {
+        auto *device = new CabinetSession(item.id, item.name, this);
+        device->setLockers(item.lockers);
+        devices.append(device);
+        cabinet->addItem(QStringLiteral("%1 · %2").arg(item.id, item.name));
+        connect(device, &CabinetSession::statusChanged, this, &SimulatorWindow::updateControls);
+        connect(device, &CabinetSession::activity, this, &SimulatorWindow::log);
+    }
+
+    connect(cabinet, &QComboBox::currentIndexChanged, this, &SimulatorWindow::showCabinet);
+    connect(table, &QTableWidget::currentCellChanged, this, &SimulatorWindow::showLocker);
+    connect(host, &QLineEdit::textChanged, this, &SimulatorWindow::updateControls);
+    connect(toggle, &QPushButton::clicked, this, [this] {
+        auto *device = devices.at(cabinet->currentIndex());
+        if (device->isRequested())
+            device->stop();
+        else
+            device->start(host->text().trimmed(), static_cast<quint16>(port->value()));
+    });
+    connect(connectAll, &QPushButton::clicked, this, [this] {
+        for (auto *device : devices)
+            device->start(host->text().trimmed(), static_cast<quint16>(port->value()));
+    });
+    connect(disconnectAll, &QPushButton::clicked, this, [this] {
+        for (auto *device : devices)
+            device->stop();
+    });
+    connect(apply, &QPushButton::clicked, this, &SimulatorWindow::applyState);
+    connect(reset, &QPushButton::clicked, this, &SimulatorWindow::resetState);
+
+    notice->setToolTip(store.filePath());
+    notice->setText(store.isReady() ? tr("演示快照已就绪")
+                                    : tr("无法使用演示快照：%1").arg(store.loadError()));
+    showCabinet();
+}
+
+void SimulatorWindow::buildUi()
+{
+    setWindowTitle(tr("LockerHub · 独立柜机模拟器"));
+    resize(900, 740);
+    setMinimumSize(690, 565);
+    auto *root = new QWidget(this);
+    root->setObjectName(QStringLiteral("simulatorSurface"));
+    setCentralWidget(root);
+    auto *outer = new QVBoxLayout(root);
+    outer->setContentsMargins(20, 16, 20, 16);
+    outer->setSpacing(12);
+
+    auto *title = new QLabel(tr("独立柜机模拟器"), root);
+    title->setObjectName(QStringLiteral("simulatorTitle"));
+    outer->addWidget(title);
+
+    auto *endpoint = new QHBoxLayout;
+    auto *hostLabel = new QLabel(tr("主端地址"), root);
+    host = new QLineEdit(QStringLiteral("127.0.0.1"), root);
+    host->setObjectName(QStringLiteral("serverHost"));
+    hostLabel->setBuddy(host);
+    auto *portLabel = new QLabel(tr("端口"), root);
+    port = new QSpinBox(root);
+    port->setObjectName(QStringLiteral("serverPort"));
+    port->setRange(1, 65535);
+    port->setValue(9000);
+    portLabel->setBuddy(port);
+    connectAll = new QPushButton(tr("连接全部"), root);
+    connectAll->setObjectName(QStringLiteral("connectAll"));
+    disconnectAll = new QPushButton(tr("断开全部"), root);
+    endpoint->addWidget(hostLabel);
+    endpoint->addWidget(host, 1);
+    endpoint->addWidget(portLabel);
+    endpoint->addWidget(port);
+    endpoint->addWidget(connectAll);
+    endpoint->addWidget(disconnectAll);
+    outer->addLayout(endpoint);
+
+    auto *picker = new QHBoxLayout;
+    auto *cabinetLabel = new QLabel(tr("柜机"), root);
+    cabinet = new QComboBox(root);
+    cabinet->setObjectName(QStringLiteral("cabinetPicker"));
+    cabinetLabel->setBuddy(cabinet);
+    connection = new QLabel(root);
+    connection->setObjectName(QStringLiteral("deviceConnection"));
+    toggle = new QPushButton(root);
+    toggle->setObjectName(QStringLiteral("toggleConnection"));
+    picker->addWidget(cabinetLabel);
+    picker->addWidget(cabinet);
+    picker->addWidget(toggle);
+    picker->addWidget(connection);
+    picker->addStretch();
+    outer->addLayout(picker);
+
+    auto *workspace = new QHBoxLayout;
+    table = new QTableWidget(0, 5, root);
+    table->setObjectName(QStringLiteral("lockerTable"));
+    table->setHorizontalHeaderLabels({tr("格口"), tr("规格"), tr("柜门"), tr("占用"), tr("健康")});
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    table->verticalHeader()->setDefaultSectionSize(26);
+    table->verticalHeader()->hide();
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setAlternatingRowColors(true);
+    workspace->addWidget(table, 1);
+
+    auto *editor = new QGroupBox(tr("本地测试状态"), root);
+    auto *form = new QFormLayout(editor);
+    door = new QComboBox(editor);
+    door->setObjectName(QStringLiteral("testDoor"));
+    door->addItem(tr("关闭"), QStringLiteral("CLOSED"));
+    door->addItem(tr("开启"), QStringLiteral("OPEN"));
+    door->addItem(tr("未知"), QStringLiteral("UNKNOWN"));
+    occupancy = new QComboBox(editor);
+    occupancy->setObjectName(QStringLiteral("testOccupancy"));
+    occupancy->addItem(tr("空闲"), QStringLiteral("EMPTY"));
+    occupancy->addItem(tr("占用"), QStringLiteral("OCCUPIED"));
+    occupancy->addItem(tr("未知"), QStringLiteral("UNKNOWN"));
+    health = new QComboBox(editor);
+    health->setObjectName(QStringLiteral("testHealth"));
+    health->addItem(tr("正常"), QStringLiteral("NORMAL"));
+    health->addItem(tr("故障"), QStringLiteral("FAULT"));
+    health->addItem(tr("未知"), QStringLiteral("UNKNOWN"));
+    apply = new QPushButton(tr("保存选中格口"), editor);
+    apply->setObjectName(QStringLiteral("saveLocker"));
+    reset = new QPushButton(tr("重置演示快照…"), editor);
+    reset->setObjectName(QStringLiteral("resetSnapshot"));
+    form->addRow(tr("柜门"), door);
+    form->addRow(tr("占用"), occupancy);
+    form->addRow(tr("健康"), health);
+    form->addRow(apply);
+    form->addRow(reset);
+    workspace->addWidget(editor);
+    outer->addLayout(workspace, 1);
+
+    notice = new QLabel(root);
+    notice->setObjectName(QStringLiteral("snapshotNotice"));
+    notice->setTextFormat(Qt::PlainText);
+    notice->setWordWrap(true);
+    outer->addWidget(notice);
+    auto *logLabel = new QLabel(tr("连接与发送日志"), root);
+    outer->addWidget(logLabel);
+    activity = new QPlainTextEdit(root);
+    activity->setObjectName(QStringLiteral("activityLog"));
+    activity->setReadOnly(true);
+    activity->setMaximumBlockCount(300);
+    activity->setMaximumHeight(135);
+    outer->addWidget(activity);
+
+    setStyleSheet(QStringLiteral(R"(
+        QWidget#simulatorSurface { background: #edf2f6; color: #18334b; }
+        QLabel#simulatorTitle { color: #142b40; font-size: 26px; font-weight: bold; }
+        QLabel#deviceConnection { color: #0d615c; padding: 4px 8px; }
+        QGroupBox { font-weight: bold; }
+        QPushButton { background: #ffffff; border: 1px solid #9eb2c2; border-radius: 4px; padding: 5px 10px; }
+        QPushButton:hover { border-color: #0f766e; }
+        QPushButton:disabled { color: #66788a; background: #e1e8ee; }
+        QHeaderView::section { background: #19374e; color: #ffffff; border: 0; padding: 5px; }
+        QTableWidget { gridline-color: #dbe5ec; alternate-background-color: #f1f6fa; }
+        QTableWidget::item:selected { background: #d1e9e6; color: #142b40; }
+    )"));
+}
+
+void SimulatorWindow::updateControls()
+{
+    const int index = cabinet->currentIndex();
+    auto *selected = index >= 0 ? devices.at(index) : nullptr;
+    const auto active = std::count_if(devices.cbegin(), devices.cend(),
+                                     [](auto *device) { return device->isRequested(); });
+    const bool endpointReady = store.isReady() && !host->text().trimmed().isEmpty();
+    const bool selectedActive = selected && selected->isRequested();
+    connection->setText(selected ? selected->status() : tr("无柜机"));
+    toggle->setText(selectedActive ? tr("断开当前柜机") : tr("连接当前柜机"));
+    toggle->setEnabled(selected && (endpointReady || selectedActive));
+    host->setEnabled(active == 0);
+    port->setEnabled(active == 0);
+    connectAll->setEnabled(endpointReady && active < devices.size());
+    disconnectAll->setEnabled(active > 0);
+
+    const bool editable = store.isReady() && table->currentRow() >= 0;
+    door->setEnabled(editable);
+    occupancy->setEnabled(editable);
+    health->setEnabled(editable);
+    apply->setEnabled(editable);
+    reset->setEnabled(active == 0 && store.canReset());
+}
+
+void SimulatorWindow::showCabinet()
+{
+    const int index = cabinet->currentIndex();
+    {
+        const QSignalBlocker blocker(table);
+        const int previous = table->currentRow();
+        table->clearContents();
+        table->setRowCount(0);
+        if (index >= 0) {
+            const auto &rows = store.cabinets().at(index).lockers;
+            table->setRowCount(rows.size());
+            for (int i = 0; i < rows.size(); ++i) {
+                const auto row = rows.at(i).toObject();
+                const auto textFor = [&row](QComboBox *combo, const QString &key) {
+                    return combo->itemText(combo->findData(row.value(key).toString()));
+                };
+                const QStringList cells{row.value("locker_id").toString(), row.value("size").toString(),
+                    textFor(door, QStringLiteral("door")), textFor(occupancy, QStringLiteral("occupancy")),
+                    textFor(health, QStringLiteral("health"))};
+                for (int column = 0; column < cells.size(); ++column)
+                    table->setItem(i, column, new QTableWidgetItem(cells.at(column)));
+            }
+            if (!rows.isEmpty())
+                table->setCurrentCell(qBound(0, previous, table->rowCount() - 1), 0);
+        }
+    }
+    showLocker();
+}
+
+void SimulatorWindow::showLocker()
+{
+    const int index = cabinet->currentIndex();
+    const int row = table->currentRow();
+    if (index >= 0 && row >= 0) {
+        const auto state = store.cabinets().at(index).lockers.at(row).toObject();
+        door->setCurrentIndex(door->findData(state.value("door").toString()));
+        occupancy->setCurrentIndex(occupancy->findData(state.value("occupancy").toString()));
+        health->setCurrentIndex(health->findData(state.value("health").toString()));
+    }
+    updateControls();
+}
+
+void SimulatorWindow::applyState()
+{
+    const int index = cabinet->currentIndex();
+    const int row = table->currentRow();
+    QString error;
+    if (!store.update(index, row, door->currentData().toString(), occupancy->currentData().toString(),
+                      health->currentData().toString(), error)) {
+        notice->setText(tr("保存失败：%1").arg(error));
+        showLocker();
+        return;
+    }
+    const auto &lockers = store.cabinets().at(index).lockers;
+    devices.at(index)->setLockers(lockers);
+    notice->setText(tr("已保存 %1 的本地状态。下次注册时包含在快照中。")
+                    .arg(lockers.at(row).toObject().value("locker_id").toString()));
+    showCabinet();
+}
+
+void SimulatorWindow::resetState()
+{
+    QMessageBox confirm(QMessageBox::Question, tr("重置演示快照"),
+        tr("将三个柜机的所有格口恢复为关闭、空闲、正常。是否替换当前模拟器快照？"),
+        QMessageBox::Yes | QMessageBox::No, this);
+    confirm.button(QMessageBox::Yes)->setText(tr("重置"));
+    confirm.button(QMessageBox::No)->setText(tr("取消"));
+    confirm.setDefaultButton(QMessageBox::No);
+    if (confirm.exec() != QMessageBox::Yes)
+        return;
+
+    QString error;
+    if (!store.reset(error)) {
+        notice->setText(tr("重置失败：%1").arg(error));
+        return;
+    }
+    for (int i = 0; i < devices.size(); ++i)
+        devices.at(i)->setLockers(store.cabinets().at(i).lockers);
+    notice->setText(tr("演示快照已重置"));
+    log(tr("已重置本地演示快照"));
+    showCabinet();
+}
+
+void SimulatorWindow::log(const QString &text)
+{
+    activity->appendPlainText(QStringLiteral("%1  %2")
+        .arg(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss")), text));
+}
