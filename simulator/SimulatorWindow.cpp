@@ -29,8 +29,8 @@ SimulatorWindow::SimulatorWindow(const QString &snapshotPath)
         device->setLockers(item.lockers);
         const int index = devices.size();
         device->setDoorWriter([this, index](int locker, const QString &doorValue,
-                                            const QString &request, QString &error) {
-            return store.saveMaintenanceDoor(index, locker, doorValue, request, error);
+                                            const QString &request, bool deposit, QString &error) {
+            return store.saveCommandDoor(index, locker, doorValue, request, deposit, error);
         });
         connect(device, &CabinetSession::lockerChanged, this, [this, index] {
             if (cabinet->currentIndex() == index)

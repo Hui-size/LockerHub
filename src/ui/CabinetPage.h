@@ -23,6 +23,9 @@ public:
     explicit CabinetPage(CabinetSelection *selection, LockerService *service,
                          LockerRepository *repository, CommandTracker *commands, QWidget *parent = nullptr);
 
+signals:
+    void depositRequested();
+
 private:
     QWidget *createDetails(QWidget *parent);
     void showDetails(int number);

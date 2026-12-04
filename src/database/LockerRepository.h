@@ -68,13 +68,16 @@ struct AlarmRecord
     QString note;
 };
 
-struct MaintenanceCommand
+enum class CommandPurpose { Maintenance, Deposit };
+
+struct LockerCommand
 {
     QString id;
     QString cabinetId;
     QString lockerId;
     QString sessionId;
     QString action;
+    CommandPurpose purpose = CommandPurpose::Maintenance;
 };
 
 class LockerRepository
@@ -91,6 +94,7 @@ public:
     bool readLockerCache(const QString &id, std::optional<CachedLocker> &out);
 
     bool insertParcel(const ParcelRecord &record);
+    bool parcelExists(const QString &id, bool &exists);
     bool readParcels(QList<ParcelRecord> &out);
     bool updateParcelState(const QString &id, ParcelState expected, ParcelState target);
     bool removeTerminalParcel(const QString &id);
@@ -112,9 +116,10 @@ public:
                         const QString &operationId, const QDateTime &now);
     bool releaseUnsentReservation(const QString &operationId, const QString &reason, const QDateTime &now);
     bool recoverUnfinished(const QDateTime &now, int &count);
-    bool beginMaintenance(const MaintenanceCommand &command, const QDateTime &now,
+    bool beginMaintenance(const LockerCommand &command, const QDateTime &now,
                           const QDateTime &deadline);
-    bool setMaintenancePhase(const MaintenanceCommand &command, OperationState expected,
+    bool beginDepositCommand(const LockerCommand &command, const QDateTime &now, const QDateTime &deadline);
+    bool setCommandPhase(const LockerCommand &command, OperationState expected,
                              OperationState phase, const QDateTime &now, const QDateTime &deadline,
                              const QString &reason = {}, bool receivedAck = false);
     bool countPendingReview(int &count);
@@ -130,6 +135,7 @@ private:
     bool transaction(const std::function<bool()> &work);
     bool fail(const QString &message);
     bool queryPrepared(QSqlQuery &query, const QString &sql, const QVariantList &values);
+    bool recordCommandSent(const LockerCommand &command, const QDateTime &now);
     bool markForReview(const QString &operationId, const QString &parcelId, const QDateTime &now,
                        const QString &reason);
 

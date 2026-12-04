@@ -27,6 +27,10 @@ bool validLockers(const SimCabinet &cabinet, const QJsonArray &lockers)
         const auto row = lockers.at(i).toObject();
         if (row.value("locker_id") != expected.value("locker_id") || row.value("size") != expected.value("size"))
             return false;
+        const auto purpose = row.value("active_purpose");
+        if (!purpose.isUndefined() &&
+            (purpose.toString() != "deposit" || QUuid(row.value("active_request_id").toString()).isNull()))
+            return false;
     }
 
     // 复用正式报文校验，防止本地文件中的坏状态在连接后被发送。
@@ -159,15 +163,21 @@ bool SnapshotStore::update(int cabinet, int locker, const QString &door, const Q
     }
 
     auto row = current.at(cabinet).lockers.at(locker).toObject();
+    const bool deposit = row.value("active_purpose").toString() == "deposit";
+    if (deposit && (row.value("door").toString() != door || row.value("occupancy").toString() != occupancy)) {
+        error = label("格口正在存件，测试编辑仅可调整设备健康状态。");
+        return false;
+    }
     row.insert("door", door);
     row.insert("occupancy", occupancy);
     row.insert("health", health);
-    row.insert("active_request_id", QJsonValue::Null);
+    if (!deposit)
+        row.insert("active_request_id", QJsonValue::Null);
     return writeLocker(cabinet, locker, row, error);
 }
 
-bool SnapshotStore::saveMaintenanceDoor(int cabinet, int locker, const QString &door,
-                                        const QString &requestId, QString &error)
+bool SnapshotStore::saveCommandDoor(int cabinet, int locker, const QString &door,
+                                        const QString &requestId, bool deposit, QString &error)
 {
     if (!isReady() || cabinet < 0 || cabinet >= current.size() ||
         locker < 0 || locker >= current.at(cabinet).lockers.size()) {
@@ -178,6 +188,10 @@ bool SnapshotStore::saveMaintenanceDoor(int cabinet, int locker, const QString &
     auto row = current.at(cabinet).lockers.at(locker).toObject();
     row.insert("door", door);
     row.insert("active_request_id", requestId);
+    if (deposit)
+        row.insert("active_purpose", QStringLiteral("deposit"));
+    else
+        row.remove("active_purpose");
     return writeLocker(cabinet, locker, row, error);
 }
 

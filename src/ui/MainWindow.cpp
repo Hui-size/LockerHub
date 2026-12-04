@@ -3,6 +3,7 @@
 #include "CabinetSelection.h"
 #include "CampusPage.h"
 #include "PlaceholderPage.h"
+#include "ParcelPage.h"
 #include "ui_MainWindow.h"
 #include "../database/DatabaseManager.h"
 #include "../database/LockerRepository.h"
@@ -10,6 +11,7 @@
 #include "../network/TcpServer.h"
 #include "../services/DeviceSync.h"
 #include "../services/CommandTracker.h"
+#include "../services/ParcelService.h"
 
 #include <QButtonGroup>
 #include <QDateTime>
@@ -34,7 +36,8 @@ MainWindow::MainWindow(const QString &databaseFile, QWidget *parent)
       selection(new CabinetSelection(service, this)),
       tcpServer(new TcpServer(this)),
       sync(new DeviceSync(tcpServer, service, this)),
-      commands(new CommandTracker(tcpServer, sync, service, repository.get(), this))
+      commands(new CommandTracker(tcpServer, sync, service, repository.get(), this)),
+      parcels(new ParcelService(service, repository.get(), commands, this))
 {
     ui->setupUi(this);
     setupDatabase(databaseFile);
@@ -146,6 +149,7 @@ void MainWindow::setupNavigation()
 {
     auto *cabinetPage = new CabinetPage(selection, service, database->isReady() ? repository.get() : nullptr, commands, ui->pages);
     auto *campusPage = new CampusPage(selection, service, ui->pages);
+    auto *parcelPage = new ParcelPage(parcels, ui->pages);
     struct PageDefinition {
         const char *id;
         QString title;
@@ -156,7 +160,7 @@ void MainWindow::setupNavigation()
     const PageDefinition pages[] = {
         {"cabinet", tr("柜机控制"), {}, cabinetPage},
         {"campus", tr("校园分布"), {}, campusPage},
-        {"parcels", tr("存取件"), tr("按步骤办理存件和取件，并查看处理状态。")},
+        {"parcels", tr("存取件"), {}, parcelPage},
         {"records", tr("运营记录"), tr("查询包裹记录与柜机操作记录。")},
         {"alerts", tr("异常事件"), tr("查看告警进展，并定位相关柜机或格口。")},
         {"traffic", tr("通信调试"), {}, createConnectionPage()},
@@ -185,6 +189,11 @@ void MainWindow::setupNavigation()
     ui->navigationLayout->addStretch();
     connect(campusPage, &CampusPage::enterCabinetRequested, this, [this, cabinetPage] {
         ui->pages->setCurrentWidget(cabinetPage);
+    });
+    connect(cabinetPage, &CabinetPage::depositRequested, this, [this, parcelPage] {
+        const auto *cabinet = selection->current();
+        ui->pages->setCurrentWidget(parcelPage);
+        parcelPage->beginForCabinet(cabinet ? cabinet->id : QString{});
     });
     connect(navigation, &QButtonGroup::idClicked, ui->pages, &QStackedWidget::setCurrentIndex);
     connect(ui->pages, &QStackedWidget::currentChanged, navigation, [navigation](int index) {

@@ -14,6 +14,7 @@ class QLockFile;
 class TcpServer;
 class DeviceSync;
 class CommandTracker;
+class ParcelService;
 
 namespace Ui {
 class MainWindow;
@@ -41,6 +42,7 @@ private:
     TcpServer *tcpServer;
     DeviceSync *sync;
     CommandTracker *commands;
+    ParcelService *parcels;
     QLabel *clockLabel = nullptr;
 };
 

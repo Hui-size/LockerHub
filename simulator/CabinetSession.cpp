@@ -141,7 +141,7 @@ void CabinetSession::handleRegistration(const Message &message)
     attemptTimeout.stop();
     retrySeconds = 1;
     report(tr("已注册"));
-    if (send(Type::Snapshot, {{"lockers", lockers}})) {
+    if (send(Type::Snapshot, snapshotPayload())) {
         sendHeartbeat();
         if (registered)
             heartbeat.start();
@@ -166,7 +166,19 @@ bool CabinetSession::publishLocker(int index)
 
     auto state = lockers.at(index).toObject();
     state.remove("size");
+    state.remove("active_purpose");
     return send(Type::State, state);
+}
+
+QJsonObject CabinetSession::snapshotPayload() const
+{
+    QJsonArray snapshot;
+    for (const auto value : lockers) {
+        auto row = value.toObject();
+        row.remove("active_purpose");
+        snapshot.append(row);
+    }
+    return {{"lockers", snapshot}};
 }
 
 void CabinetSession::sendHeartbeat()
@@ -175,7 +187,7 @@ void CabinetSession::sendHeartbeat()
         send(Type::Heartbeat, {{"uptime_ms", uptime.elapsed()}});
 }
 
-void CabinetSession::setDoorWriter(std::function<bool(int, const QString &, const QString &, QString &)> writer)
+void CabinetSession::setDoorWriter(std::function<bool(int, const QString &, const QString &, bool, QString &)> writer)
 {
     writeDoor = std::move(writer);
 }
@@ -186,12 +198,17 @@ QString CabinetSession::executeDoorCommand(const QJsonObject &payload, const QUu
     const auto lockerId = payload.value("locker_id").toString();
     const auto params = payload.value("params").toObject();
     const auto expectedOpen = action == "close_door";
+    const bool deposit = payload.value("purpose").toString() == "deposit";
     for (int index = 0; index < lockers.size(); ++index) {
         auto row = lockers.at(index).toObject();
         if (row.value("locker_id").toString() != lockerId)
             continue;
         if (row.value("health").toString() != "NORMAL")
             return QStringLiteral("FAULT");
+        if (row.value("active_purpose").toString() == "deposit")
+            return QStringLiteral("BUSY");
+        if (deposit && row.value("occupancy").toString() != "EMPTY")
+            return QStringLiteral("INVALID_STATE");
         const auto prior = params.value("operation_request_id");
         if (expectedOpen && !prior.isUndefined() &&
             QUuid(prior.toString()) != QUuid(row.value("active_request_id").toString()))
@@ -203,13 +220,17 @@ QString CabinetSession::executeDoorCommand(const QJsonObject &payload, const QUu
         QString error;
         const auto target = expectedOpen ? QStringLiteral("CLOSED") : QStringLiteral("OPEN");
         const auto requestText = request.toString(QUuid::WithoutBraces);
-        if (!writeDoor || !writeDoor(index, target, requestText, error)) {
+        if (!writeDoor || !writeDoor(index, target, requestText, deposit, error)) {
             emit activity(tr("%1 柜门状态保存失败：%2").arg(id, error));
             return QStringLiteral("SAVE_FAILED");
         }
 
         row.insert("door", target);
         row.insert("active_request_id", requestText);
+        if (deposit)
+            row.insert("active_purpose", QStringLiteral("deposit"));
+        else
+            row.remove("active_purpose");
         lockers.replace(index, row);
         emit lockerChanged();
         return {};
@@ -233,7 +254,7 @@ void CabinetSession::handleCommand(const Message &message)
         emit activity(tr("%1 重复请求，返回已保存的 ACK").arg(id));
         if (send(Type::Ack, prior->payload, request) && action == "request_snapshot" &&
             prior->payload.value("ok").toBool())
-            send(Type::Snapshot, {{"lockers", lockers}});
+            send(Type::Snapshot, snapshotPayload());
         return;
     }
 
@@ -242,7 +263,8 @@ void CabinetSession::handleCommand(const Message &message)
         error = QStringLiteral("REQUEST_CONFLICT");
     else if (replies.size() >= 1024)
         error = QStringLiteral("BUSY");
-    else if (payload.value("purpose").toString() != "maintenance")
+    else if (payload.value("purpose").toString() != "maintenance" &&
+             !(payload.value("purpose").toString() == "deposit" && action == "open_door"))
         error = QStringLiteral("INVALID_PURPOSE");
     else if (action != "request_snapshot") {
         // 快照中保留的最近一次请求编号在模拟器重启后仍能阻止同一请求再执行。
@@ -265,7 +287,7 @@ void CabinetSession::handleCommand(const Message &message)
     if (!send(Type::Ack, ack, request) || !error.isEmpty())
         return;
     if (action == "request_snapshot") {
-        send(Type::Snapshot, {{"lockers", lockers}});
+        send(Type::Snapshot, snapshotPayload());
         return;
     }
     for (int index = 0; index < lockers.size(); ++index) {

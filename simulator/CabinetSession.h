@@ -22,7 +22,7 @@ public:
     void setHeartbeatPaused(bool paused);
     bool publishLocker(int index);
     void setLockers(const QJsonArray &value) { lockers = value; }
-    void setDoorWriter(std::function<bool(int, const QString &, const QString &, QString &)> writer);
+    void setDoorWriter(std::function<bool(int, const QString &, const QString &, bool, QString &)> writer);
     void start(const QString &host, quint16 port);
     void stop();
 
@@ -37,6 +37,7 @@ private:
     void receive();
     void handleRegistration(const LockerProtocol::Message &message);
     void sendHeartbeat();
+    QJsonObject snapshotPayload() const;
     void handleCommand(const LockerProtocol::Message &message);
     QString executeDoorCommand(const QJsonObject &payload, const QUuid &request);
     bool send(LockerProtocol::Type type, const QJsonObject &payload, std::optional<QUuid> request = {});
@@ -47,7 +48,7 @@ private:
         QJsonObject payload;
     };
 
-    std::function<bool(int, const QString &, const QString &, QString &)> writeDoor;
+    std::function<bool(int, const QString &, const QString &, bool, QString &)> writeDoor;
     QHash<QUuid, Reply> replies;
     qint64 lastIncoming = 0;
     const QString id;

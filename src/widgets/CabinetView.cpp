@@ -49,7 +49,7 @@ QGraphicsSimpleTextItem *drawCabinet(QGraphicsScene &scene)
     return cabinetId;
 }
 
-QWidget *buildTouchPanel()
+QWidget *buildTouchPanel(CabinetView *view)
 {
     auto *panel = new QFrame;
     panel->setObjectName(QStringLiteral("touchScreen"));
@@ -61,15 +61,13 @@ QWidget *buildTouchPanel()
 
     auto *title = new QLabel(QObject::tr("模拟触屏"), panel);
     title->setObjectName(QStringLiteral("touchTitle"));
-    auto *status = new QLabel(QObject::tr("业务入口待实现"), panel);
-    status->setObjectName(QStringLiteral("touchStatus"));
     layout->addWidget(title);
-    layout->addWidget(status);
     layout->addStretch();
 
     auto *deposit = new QPushButton(QObject::tr("存件"), panel);
     deposit->setObjectName(QStringLiteral("touchDepositButton"));
-    deposit->setEnabled(false);
+    deposit->setCursor(Qt::PointingHandCursor);
+    QObject::connect(deposit, &QPushButton::clicked, view, &CabinetView::depositRequested);
     layout->addWidget(deposit);
 
     auto *pickup = new QPushButton(QObject::tr("取件"), panel);
@@ -97,7 +95,7 @@ CabinetView::CabinetView(QWidget *parent)
     auto *cabinetScene = new QGraphicsScene(QRectF(0, 0, 827, 485), this);
     setScene(cabinetScene);
     cabinetLabel = drawCabinet(*cabinetScene);
-    auto *screen = cabinetScene->addWidget(buildTouchPanel());
+    auto *screen = cabinetScene->addWidget(buildTouchPanel(this));
     screen->setPos(397, 126);
 }
 

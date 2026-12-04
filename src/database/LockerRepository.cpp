@@ -199,6 +199,12 @@ bool LockerRepository::insertParcel(const ParcelRecord &record)
          writeTime(record.createdAt)});
 }
 
+bool LockerRepository::parcelExists(const QString &id, bool &exists)
+{
+    exists = false;
+    return queryRows("SELECT 1 FROM parcels WHERE id=?", {id}, [&](const QSqlQuery &) { exists = true; });
+}
+
 bool LockerRepository::readParcels(QList<ParcelRecord> &out)
 {
     QList<ParcelRecord> found;
@@ -421,7 +427,7 @@ bool LockerRepository::recoverUnfinished(const QDateTime &now, int &count)
         for (const auto &entry : pending) {
             if (!markForReview(entry.id, entry.parcelId, now, reason) ||
                 !execute("UPDATE command_records SET status='UNCERTAIN',error=? "
-                         "WHERE operation_id=? AND status IN ('SENT','ACKED')", {reason, entry.id}) ||
+                         "WHERE operation_id=? AND status IN ('SENT','ACKED','WAIT_CLOSE')", {reason, entry.id}) ||
                 !appendAudit({entry.id, entry.cabinetId, entry.lockerId, "STARTUP_RECOVERY",
                               "UNCERTAIN", now, reason})) {
                 return false;
@@ -455,7 +461,7 @@ bool LockerRepository::readAllocationHolds(QSet<QString> &out)
     return true;
 }
 
-bool LockerRepository::beginMaintenance(const MaintenanceCommand &command, const QDateTime &now,
+bool LockerRepository::beginMaintenance(const LockerCommand &command, const QDateTime &now,
                                          const QDateTime &deadline)
 {
     return transaction([&] {
@@ -469,21 +475,48 @@ bool LockerRepository::beginMaintenance(const MaintenanceCommand &command, const
                                 now, now, {}})
             && execute("UPDATE operations SET session_id=?,deadline_at=? WHERE id=?",
                        {command.sessionId, writeTime(deadline), command.id}, true)
-            && execute("INSERT INTO command_records(request_id,operation_id,action,cabinet_id,locker_id,"
-                       "session_id,status,sent_at) VALUES (?,?,?,?,?,?,?,?)",
-                       {command.id, command.id, command.action, command.cabinetId,
-                        command.lockerId, command.sessionId, "SENT", writeTime(now)})
-            && appendAudit({command.id, command.cabinetId, command.lockerId, command.action, "SENT", now, {}});
+            && recordCommandSent(command, now);
     });
 }
 
-bool LockerRepository::setMaintenancePhase(const MaintenanceCommand &command, OperationState expected,
+bool LockerRepository::beginDepositCommand(const LockerCommand &command, const QDateTime &now,
+                                           const QDateTime &deadline)
+{
+    return transaction([&] {
+        return execute("UPDATE operations SET status='SENT',updated_at=?,session_id=?,deadline_at=? "
+                       "WHERE id=? AND locker_id=? AND kind='DEPOSIT' AND status='RESERVED' "
+                       "AND EXISTS (SELECT 1 FROM parcels p JOIN lockers l ON l.id=p.locker_id "
+                       "WHERE p.id=operations.parcel_id AND p.locker_id=operations.locker_id "
+                       "AND p.status='PENDING_DEPOSIT' AND l.cabinet_id=?)",
+                       {writeTime(now), command.sessionId, writeTime(deadline), command.id,
+                        command.lockerId, command.cabinetId}, true)
+            && recordCommandSent(command, now);
+    });
+}
+
+bool LockerRepository::recordCommandSent(const LockerCommand &command, const QDateTime &now)
+{
+    return execute("INSERT INTO command_records(request_id,operation_id,action,cabinet_id,locker_id,"
+                   "session_id,status,sent_at) VALUES (?,?,?,?,?,?,?,?)",
+                   {command.id, command.id, command.action, command.cabinetId,
+                    command.lockerId, command.sessionId, "SENT", writeTime(now)})
+        && appendAudit({command.id, command.cabinetId, command.lockerId, command.action, "SENT", now, {}});
+}
+
+bool LockerRepository::setCommandPhase(const LockerCommand &command, OperationState expected,
                                             OperationState phase, const QDateTime &now,
                                             const QDateTime &deadline, const QString &reason, bool receivedAck)
 {
     const auto source = encode(expected, operationStates);
     const auto target = encode(phase, operationStates);
     return transaction([&] {
+        if (command.purpose == CommandPurpose::Deposit &&
+            (phase == OperationState::Failed || phase == OperationState::Uncertain)) {
+            const auto parcelState = phase == OperationState::Failed ? "CANCELLED" : "RECONCILE_REQUIRED";
+            if (!execute("UPDATE parcels SET status=? WHERE id=(SELECT parcel_id FROM operations WHERE id=?) "
+                         "AND status='PENDING_DEPOSIT'", {parcelState, command.id}, true))
+                return false;
+        }
         return execute("UPDATE operations SET status=?,updated_at=?,deadline_at=?,error=? "
                        "WHERE id=? AND session_id=? AND status=?",
                        {target, writeTime(now), deadline.isValid() ? QVariant(writeTime(deadline)) : QVariant(),

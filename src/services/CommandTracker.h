@@ -20,7 +20,8 @@ public:
                    int ackTimeoutMs = 3000, int stateTimeoutMs = 5000);
     bool canSend(const QString &cabinetId, const QString &lockerId, DoorState target) const;
     bool requestDoor(const QString &cabinetId, const QString &lockerId, DoorState target);
-    QString status(const QString &lockerId) const;
+    bool requestDeposit(const QString &cabinetId, const QString &lockerId, const QUuid &requestId);
+    QString status(const QString &lockerId, const QString &operationId = {}) const;
     int awaitingAck() const;
 
 signals:
@@ -28,7 +29,7 @@ signals:
 
 private:
     struct Pending {
-        MaintenanceCommand command;
+        LockerCommand command;
         DoorState target;
         OperationState phase = OperationState::Sent;
         QDeadlineTimer deadline;
@@ -37,11 +38,13 @@ private:
         bool ackReceived = false;
     };
 
+    bool queueDoor(const LockerCommand &command, DoorState target);
+    void confirmDoor(const QString &lockerId, CommandPurpose purpose);
     void receiveAck(const LockerProtocol::Message &message);
     void observeDoor(const LockerProtocol::Message &message);
     void finish(const QString &lockerId, OperationState result, const QString &text, bool receivedAck = false);
     void refreshHolds();
-    void publish(const QString &lockerId, const QString &text);
+    void publish(const LockerCommand &command, const QString &text);
 
     TcpServer *server;
     LockerService *service;
@@ -50,5 +53,5 @@ private:
     const int stateTimeoutMs;
     QTimer timer;
     QHash<QString, Pending> pending;
-    QHash<QString, QString> statuses;
+    QHash<QString, QPair<QString, QString>> statuses;
 };

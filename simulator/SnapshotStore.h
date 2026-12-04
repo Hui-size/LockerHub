@@ -22,8 +22,8 @@ public:
     bool canReset() const { return owner.isLocked() && defaults.size() == 3; }
     bool update(int cabinet, int locker, const QString &door, const QString &occupancy,
                 const QString &health, QString &error);
-    bool saveMaintenanceDoor(int cabinet, int locker, const QString &door, const QString &requestId,
-                             QString &error);
+    bool saveCommandDoor(int cabinet, int locker, const QString &door, const QString &requestId,
+                         bool deposit, QString &error);
     bool reset(QString &error);
 
 private:
