@@ -45,3 +45,6 @@ qrc_*.cpp
 
 # Office 工作簿锁文件
 ~$*.xlsx
+
+# LockerHub 运行实例锁
+*.owner.lock

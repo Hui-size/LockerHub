@@ -9,6 +9,8 @@ class QLabel;
 class CabinetSelection;
 class LockerService;
 class DatabaseManager;
+class LockerRepository;
+class QLockFile;
 
 namespace Ui {
 class MainWindow;
@@ -27,7 +29,9 @@ private:
     void setupDatabase(const QString &filePath);
 
     std::unique_ptr<Ui::MainWindow> ui;
+    std::unique_ptr<QLockFile> databaseOwner;
     std::unique_ptr<DatabaseManager> database;
+    std::unique_ptr<LockerRepository> repository;
     LockerService *service;
     CabinetSelection *selection;
     QLabel *clockLabel = nullptr;

@@ -1,6 +1,7 @@
 #include "CabinetPage.h"
 #include "CabinetSelection.h"
 #include "DoorPreviewDialog.h"
+#include "../database/LockerRepository.h"
 #include "../models/LockerTableModel.h"
 #include "../services/LockerService.h"
 #include "../widgets/CabinetView.h"
@@ -51,8 +52,10 @@ QWidget *createLegend(QWidget *parent)
 
 } // namespace
 
-CabinetPage::CabinetPage(CabinetSelection *selection, LockerService *service, QWidget *parent)
-    : QWidget(parent), selection(selection), tableModel(new LockerTableModel(service, this))
+CabinetPage::CabinetPage(CabinetSelection *selection, LockerService *service,
+                         LockerRepository *repository, QWidget *parent)
+    : QWidget(parent), selection(selection), tableModel(new LockerTableModel(service, this)),
+      repository(repository)
 {
     auto *page = new QVBoxLayout(this);
     page->setContentsMargins(0, 0, 0, 0);
@@ -179,11 +182,14 @@ QWidget *CabinetPage::createDetails(QWidget *parent)
     healthValue = namedLabel({}, QStringLiteral("detailHealth"), content);
     reportedValue = namedLabel({}, QStringLiteral("detailReported"), content);
     reportedValue->setWordWrap(true);
+    historyValue = namedLabel({}, QStringLiteral("detailHistory"), content);
+    historyValue->setWordWrap(true);
     form->addRow(tr("规格"), sizeValue);
     form->addRow(tr("占用状态"), occupancyValue);
     form->addRow(tr("柜门状态"), doorValue);
     form->addRow(tr("设备健康"), healthValue);
     form->addRow(tr("最近上报"), reportedValue);
+    form->addRow(tr("历史缓存"), historyValue);
     form->addRow(tr("当前包裹"), new QLabel(tr("未接入"), content));
     form->addRow(tr("当前操作"), new QLabel(tr("未接入"), content));
     layout->addLayout(form);
@@ -207,6 +213,26 @@ void CabinetPage::showDetails(int number)
     doorValue->setText(doorStateText(locker.state.door) + stale);
     healthValue->setText(lockerHealthText(locker.state.health) + stale);
     reportedValue->setText(receivedAtText(locker.receivedAt) + stale);
+    QString history = tr("暂无缓存");
+    if (locker.receivedAt.isValid()) {
+        history = tr("见最近上报");
+    } else if (!repository) {
+        history = tr("数据库不可用");
+    } else {
+        std::optional<CachedLocker> cached;
+        if (!repository->readLockerCache(locker.id, cached)) {
+            history = tr("读取失败");
+            historyValue->setToolTip(repository->errorText());
+        } else if (cached) {
+            history = tr("%1（过期）\n%2 / %3 / %4").arg(receivedAtText(cached->receivedAt),
+                doorStateText(cached->state.door), occupancyStateText(cached->state.occupancy),
+                lockerHealthText(cached->state.health));
+        }
+    }
+    if (history != tr("读取失败")) {
+        historyValue->setToolTip({});
+    }
+    historyValue->setText(history);
     details->setCurrentIndex(1);
 }
 

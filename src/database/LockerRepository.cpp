@@ -1,0 +1,446 @@
+#include "LockerRepository.h"
+#include "DatabaseManager.h"
+
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QStringList>
+#include <algorithm>
+
+namespace {
+
+const QStringList doors{"UNKNOWN", "CLOSED", "OPEN"};
+const QStringList occupancies{"UNKNOWN", "EMPTY", "OCCUPIED"};
+const QStringList health{"UNKNOWN", "NORMAL", "FAULT"};
+const QStringList parcelStates{
+    "PENDING_DEPOSIT", "STORED", "PENDING_PICKUP", "PICKED_UP", "RECONCILE_REQUIRED", "CANCELLED"
+};
+const QStringList operationStates{"RESERVED", "SENT", "ACKED", "WAIT_CLOSE", "SUCCEEDED", "FAILED", "UNCERTAIN"};
+
+template<class Enum>
+QString encode(Enum value, const QStringList &codes)
+{
+    return codes.value(static_cast<int>(value));
+}
+
+template<class Enum>
+Enum decode(const QString &value, const QStringList &codes)
+{
+    return static_cast<Enum>(codes.indexOf(value));
+}
+
+QDateTime readTime(const QVariant &value)
+{
+    return QDateTime::fromString(value.toString(), Qt::ISODate).toUTC();
+}
+
+QString writeTime(const QDateTime &value)
+{
+    return value.isValid() ? value.toUTC().toString(Qt::ISODateWithMs) : QString();
+}
+
+QString nullableId(const QString &value)
+{
+    return value.isEmpty() ? QString() : value;
+}
+
+bool isForwardStage(OperationState from, OperationState to)
+{
+    return (from == OperationState::Reserved && to == OperationState::Sent)
+        || (from == OperationState::Sent && to == OperationState::Acked)
+        || (from == OperationState::Acked && to == OperationState::WaitClose);
+}
+
+} // namespace
+
+LockerRepository::LockerRepository(const DatabaseManager &manager)
+    : manager(manager)
+{
+}
+
+bool LockerRepository::fail(const QString &message)
+{
+    lastError = message;
+    return false;
+}
+
+bool LockerRepository::queryPrepared(QSqlQuery &query, const QString &sql, const QVariantList &values)
+{
+    if (!manager.isReady()) {
+        return fail(tr("数据库未就绪"));
+    }
+    if (!query.prepare(sql)) {
+        return fail(tr("无法准备数据库查询：%1").arg(query.lastError().text()));
+    }
+    for (const auto &value : values) {
+        query.addBindValue(value);
+    }
+    if (!query.exec()) {
+        return fail(tr("数据库操作失败：%1").arg(query.lastError().text()));
+    }
+    lastError.clear();
+    return true;
+}
+
+bool LockerRepository::queryRows(const QString &sql, const QVariantList &values,
+                                 const std::function<void(const QSqlQuery &)> &consume)
+{
+    if (!manager.isReady()) {
+        return fail(tr("数据库未就绪"));
+    }
+    QSqlQuery query(QSqlDatabase::database(manager.connectionName(), false));
+    if (!queryPrepared(query, sql, values)) {
+        return false;
+    }
+    while (query.next()) {
+        consume(query);
+    }
+    return !query.lastError().isValid()
+        || fail(tr("读取数据库记录失败：%1").arg(query.lastError().text()));
+}
+
+bool LockerRepository::execute(const QString &sql, const QVariantList &values, bool requireChange)
+{
+    if (!manager.isReady()) {
+        return fail(tr("数据库未就绪"));
+    }
+    QSqlQuery query(QSqlDatabase::database(manager.connectionName(), false));
+    if (!queryPrepared(query, sql, values)) {
+        return false;
+    }
+    return !requireChange || query.numRowsAffected() == 1
+        || fail(tr("记录不存在、当前状态已改变，或记录仍受保护"));
+}
+
+bool LockerRepository::transaction(const std::function<bool()> &work)
+{
+    if (!execute(QStringLiteral("BEGIN IMMEDIATE"))) {
+        return false;
+    }
+    if (work() && execute(QStringLiteral("COMMIT"))) {
+        return true;
+    }
+    const QString cause = lastError;
+    if (!execute(QStringLiteral("ROLLBACK"))) {
+        return fail(tr("%1。事务回滚失败：%2").arg(cause, lastError));
+    }
+    return fail(cause);
+}
+
+bool LockerRepository::saveCabinetCache(const Cabinet &cabinet)
+{
+    if (cabinet.connection != ConnectionState::Online || !cabinet.snapshotSynchronized ||
+        !cabinet.receivedAt.isValid()) {
+        return fail(tr("只缓存已同步的柜机上报"));
+    }
+    return transaction([&] {
+        if (!execute("UPDATE cabinets SET last_seen_at=? WHERE id=?",
+                     {writeTime(cabinet.receivedAt), cabinet.id}, true)) {
+            return false;
+        }
+        for (const auto &locker : cabinet.lockers) {
+            if (!locker.receivedAt.isValid() || !locker.state.isValid()) {
+                return fail(tr("格口上报无效：%1").arg(locker.id));
+            }
+            if (!execute("UPDATE lockers SET last_door=?, last_occupancy=?, last_health=?, updated_at=? "
+                         "WHERE id=? AND cabinet_id=?",
+                         {encode(locker.state.door, doors), encode(locker.state.occupancy, occupancies),
+                          encode(locker.state.health, health), writeTime(locker.receivedAt), locker.id,
+                          cabinet.id}, true)) {
+                return false;
+            }
+        }
+        return true;
+    });
+}
+
+bool LockerRepository::readCabinetCache(const QString &id, std::optional<CachedCabinet> &out)
+{
+    std::optional<CachedCabinet> found;
+    if (!queryRows("SELECT id,last_seen_at FROM cabinets WHERE id=? AND last_seen_at IS NOT NULL",
+                   {id}, [&](const QSqlQuery &row) {
+        found = CachedCabinet{row.value(0).toString(), readTime(row.value(1))};
+    })) {
+        return false;
+    }
+    if (found && !found->lastSeenAt.isValid()) {
+        return fail(tr("柜机缓存时间无效"));
+    }
+    out = found;
+    return true;
+}
+
+bool LockerRepository::readLockerCache(const QString &id, std::optional<CachedLocker> &out)
+{
+    std::optional<CachedLocker> found;
+    if (!queryRows("SELECT id,last_door,last_occupancy,last_health,updated_at "
+                   "FROM lockers WHERE id=? AND updated_at IS NOT NULL", {id}, [&](const QSqlQuery &row) {
+        found = CachedLocker{row.value(0).toString(),
+            {decode<DoorState>(row.value(1).toString(), doors),
+             decode<OccupancyState>(row.value(2).toString(), occupancies),
+             decode<LockerHealth>(row.value(3).toString(), health)},
+            readTime(row.value(4))};
+    })) {
+        return false;
+    }
+    if (found && (!found->state.isValid() || !found->receivedAt.isValid())) {
+        return fail(tr("格口缓存状态或时间无效"));
+    }
+    out = found;
+    return true;
+}
+
+bool LockerRepository::insertParcel(const ParcelRecord &record)
+{
+    if (record.parcel.id.trimmed().isEmpty() || !record.createdAt.isValid()) {
+        return fail(tr("包裹编号或创建时间无效"));
+    }
+    return execute("INSERT INTO parcels(id,locker_id,status,created_at) VALUES (?,?,?,?)",
+        {record.parcel.id, record.parcel.lockerId, encode(record.parcel.state, parcelStates),
+         writeTime(record.createdAt)});
+}
+
+bool LockerRepository::readParcels(QList<ParcelRecord> &out)
+{
+    QList<ParcelRecord> found;
+    if (!queryRows("SELECT id,locker_id,status,created_at FROM parcels ORDER BY created_at,id",
+                   {}, [&](const QSqlQuery &row) {
+        found.append({{row.value(0).toString(), row.value(1).toString(),
+                       decode<ParcelState>(row.value(2).toString(), parcelStates)}, readTime(row.value(3))});
+    })) {
+        return false;
+    }
+    out = found;
+    return true;
+}
+
+bool LockerRepository::updateParcelState(const QString &id, ParcelState expected, ParcelState target)
+{
+    return execute("UPDATE parcels SET status=? WHERE id=? AND status=?",
+        {encode(target, parcelStates), id, encode(expected, parcelStates)}, true);
+}
+
+bool LockerRepository::removeTerminalParcel(const QString &id)
+{
+    return execute("DELETE FROM parcels WHERE id=? AND status IN ('PICKED_UP','CANCELLED')", {id}, true);
+}
+
+bool LockerRepository::insertOperation(const OperationRecord &record)
+{
+    if (record.operation.id.trimmed().isEmpty() || record.kind.trimmed().isEmpty() ||
+        !record.createdAt.isValid() || !record.updatedAt.isValid()) {
+        return fail(tr("操作编号、类型或时间无效"));
+    }
+    return execute("INSERT INTO operations(id,parcel_id,locker_id,kind,status,created_at,updated_at,error) "
+                   "VALUES (?,?,?,?,?,?,?,?)",
+        {record.operation.id, nullableId(record.parcelId), record.operation.lockerId, record.kind,
+         encode(record.operation.state, operationStates), writeTime(record.createdAt),
+         writeTime(record.updatedAt), record.error});
+}
+
+bool LockerRepository::readOperations(QList<OperationRecord> &out)
+{
+    QList<OperationRecord> found;
+    if (!queryRows("SELECT id,locker_id,status,parcel_id,kind,created_at,updated_at,error "
+                   "FROM operations ORDER BY created_at,id", {}, [&](const QSqlQuery &row) {
+        found.append({{row.value(0).toString(), row.value(1).toString(),
+                       decode<OperationState>(row.value(2).toString(), operationStates)},
+                      row.value(3).toString(), row.value(4).toString(),
+                      readTime(row.value(5)), readTime(row.value(6)), row.value(7).toString()});
+    })) {
+        return false;
+    }
+    out = found;
+    return true;
+}
+
+bool LockerRepository::updateOperationStage(const QString &id, OperationState expected,
+                                            OperationState target, const QDateTime &now)
+{
+    if (!now.isValid() || !isForwardStage(expected, target)) {
+        return fail(tr("操作阶段转换或时间无效"));
+    }
+    return execute("UPDATE operations SET status=?,updated_at=? WHERE id=? AND status=?",
+        {encode(target, operationStates), writeTime(now), id, encode(expected, operationStates)}, true);
+}
+
+bool LockerRepository::removeTerminalOperation(const QString &id)
+{
+    return execute("DELETE FROM operations WHERE id=? AND status IN ('SUCCEEDED','FAILED')", {id}, true);
+}
+
+bool LockerRepository::appendAudit(const AuditRecord &record)
+{
+    if (!record.createdAt.isValid()) {
+        return fail(tr("审计记录时间无效"));
+    }
+    return execute("INSERT INTO operation_logs(operation_id,cabinet_id,locker_id,action,result,created_at,detail) "
+                   "VALUES (?,?,?,?,?,?,?)",
+        {nullableId(record.operationId), record.cabinetId, nullableId(record.lockerId),
+         record.action, record.result, writeTime(record.createdAt), record.detail});
+}
+
+bool LockerRepository::readAudit(QList<AuditRecord> &out)
+{
+    QList<AuditRecord> found;
+    if (!queryRows("SELECT operation_id,cabinet_id,locker_id,action,result,created_at,detail "
+                   "FROM operation_logs ORDER BY id", {}, [&](const QSqlQuery &row) {
+        found.append({row.value(0).toString(), row.value(1).toString(), row.value(2).toString(),
+                      row.value(3).toString(), row.value(4).toString(),
+                      readTime(row.value(5)), row.value(6).toString()});
+    })) {
+        return false;
+    }
+    out = found;
+    return true;
+}
+
+bool LockerRepository::saveAlarm(const AlarmRecord &record)
+{
+    if (record.id.trimmed().isEmpty() || !record.firstAt.isValid() || !record.lastAt.isValid() ||
+        record.lastAt < record.firstAt) {
+        return fail(tr("告警编号或时间无效"));
+    }
+    return execute("INSERT INTO alarms(id,cabinet_id,locker_id,code,severity,status,first_at,last_at,"
+                   "confirmed_at,resolved_at,note) VALUES (?,?,?,?,?,?,?,?,?,?,?) "
+                   "ON CONFLICT(id) DO UPDATE SET severity=excluded.severity,status=excluded.status,"
+                   "last_at=excluded.last_at,confirmed_at=excluded.confirmed_at,"
+                   "resolved_at=excluded.resolved_at,note=excluded.note "
+                   "WHERE alarms.cabinet_id=excluded.cabinet_id AND alarms.locker_id IS excluded.locker_id "
+                   "AND alarms.code=excluded.code",
+        {record.id, record.cabinetId, nullableId(record.lockerId), record.code, record.severity, record.status,
+         writeTime(record.firstAt), writeTime(record.lastAt), writeTime(record.confirmedAt),
+         writeTime(record.resolvedAt), record.note}, true);
+}
+
+bool LockerRepository::readAlarms(QList<AlarmRecord> &out)
+{
+    QList<AlarmRecord> found;
+    if (!queryRows("SELECT id,cabinet_id,locker_id,code,severity,status,first_at,last_at,"
+                   "confirmed_at,resolved_at,note FROM alarms ORDER BY first_at,id",
+                   {}, [&](const QSqlQuery &row) {
+        found.append({row.value(0).toString(), row.value(1).toString(), row.value(2).toString(),
+                      row.value(3).toString(), row.value(4).toString(), row.value(5).toString(),
+                      readTime(row.value(6)), readTime(row.value(7)), readTime(row.value(8)),
+                      readTime(row.value(9)), row.value(10).toString()});
+    })) {
+        return false;
+    }
+    out = found;
+    return true;
+}
+
+bool LockerRepository::removeResolvedAlarm(const QString &id)
+{
+    return execute("DELETE FROM alarms WHERE id=? AND resolved_at IS NOT NULL", {id}, true);
+}
+
+bool LockerRepository::reserveDeposit(const Cabinet &cabinet, const QString &lockerId, const QString &parcelId,
+                                      const QString &operationId, const QDateTime &now)
+{
+    if (!now.isValid() || parcelId.trimmed().isEmpty() || operationId.trimmed().isEmpty()) {
+        return fail(tr("预留请求缺少编号或有效时间"));
+    }
+    const auto locker = std::find_if(cabinet.lockers.cbegin(), cabinet.lockers.cend(),
+                                    [&](const Locker &entry) { return entry.id == lockerId; });
+    if (locker == cabinet.lockers.cend() || !canAllocate(cabinet, *locker, {}, {})) {
+        return fail(tr("格口当前不可分配"));
+    }
+
+    // 在线条件取自服务快照，事务中的部分唯一索引负责拦截并发预留。
+    return transaction([&] {
+        return insertParcel({{parcelId, lockerId, ParcelState::PendingDeposit}, now})
+            && insertOperation({{operationId, lockerId, OperationState::Reserved}, parcelId, "DEPOSIT", now, now, {}})
+            && appendAudit({operationId, cabinet.id, lockerId, "RESERVE_DEPOSIT", "RESERVED", now, {}});
+    });
+}
+
+bool LockerRepository::releaseUnsentReservation(const QString &operationId, const QString &reason,
+                                                const QDateTime &now)
+{
+    if (!now.isValid() || reason.trimmed().isEmpty()) {
+        return fail(tr("释放预留需要原因和有效时间"));
+    }
+    return transaction([&] {
+        QString parcelId, lockerId, cabinetId;
+        if (!queryRows("SELECT o.parcel_id,o.locker_id,l.cabinet_id FROM operations o "
+                       "JOIN lockers l ON l.id=o.locker_id WHERE o.id=? AND o.kind='DEPOSIT' AND o.status='RESERVED'",
+                       {operationId}, [&](const QSqlQuery &row) {
+            parcelId = row.value(0).toString();
+            lockerId = row.value(1).toString();
+            cabinetId = row.value(2).toString();
+        })) {
+            return false;
+        }
+        if (parcelId.isEmpty()) {
+            return fail(tr("仅可释放尚未发送的存件预留"));
+        }
+        return updateParcelState(parcelId, ParcelState::PendingDeposit, ParcelState::Cancelled)
+            && execute("UPDATE operations SET status='FAILED',updated_at=?,error=? WHERE id=? AND status='RESERVED'",
+                       {writeTime(now), reason, operationId}, true)
+            && appendAudit({operationId, cabinetId, lockerId, "RELEASE_RESERVATION", "CANCELLED", now, reason});
+    });
+}
+
+bool LockerRepository::markForReview(const QString &operationId, const QString &parcelId,
+                                     const QDateTime &now, const QString &reason)
+{
+    if (!execute("UPDATE operations SET status='UNCERTAIN',updated_at=?,error=? WHERE id=?",
+                 {writeTime(now), reason, operationId}, true)) {
+        return false;
+    }
+    return parcelId.isEmpty() ||
+        execute("UPDATE parcels SET status='RECONCILE_REQUIRED' WHERE id=? "
+                "AND status IN ('PENDING_DEPOSIT','PENDING_PICKUP')", {parcelId});
+}
+
+bool LockerRepository::recoverUnfinished(const QDateTime &now, int &count)
+{
+    count = 0;
+    if (!now.isValid()) {
+        return fail(tr("恢复时钟无效"));
+    }
+
+    int recovered = 0;
+    const bool ok = transaction([&] {
+        struct Pending {
+            QString id, parcelId, lockerId, cabinetId;
+        };
+        QList<Pending> pending;
+        if (!queryRows("SELECT o.id,o.parcel_id,o.locker_id,l.cabinet_id FROM operations o "
+                       "JOIN lockers l ON l.id=o.locker_id "
+                       "WHERE o.status IN ('RESERVED','SENT','ACKED','WAIT_CLOSE') ORDER BY o.id",
+                       {}, [&](const QSqlQuery &row) {
+            pending.append({row.value(0).toString(), row.value(1).toString(),
+                            row.value(2).toString(), row.value(3).toString()});
+        })) {
+            return false;
+        }
+
+        // 重启不能判定设备是否动作，保留格口占用约束并逐条记录待核对原因。
+        const QString reason = tr("程序重启，等待核对");
+        for (const auto &entry : pending) {
+            if (!markForReview(entry.id, entry.parcelId, now, reason) ||
+                !appendAudit({entry.id, entry.cabinetId, entry.lockerId, "STARTUP_RECOVERY",
+                              "UNCERTAIN", now, reason})) {
+                return false;
+            }
+        }
+        recovered = static_cast<int>(pending.size());
+        return true;
+    });
+    if (ok) {
+        count = recovered;
+    }
+    return ok;
+}
+
+bool LockerRepository::countPendingReview(int &count)
+{
+    int found = 0;
+    if (!queryRows("SELECT COUNT(*) FROM operations WHERE status='UNCERTAIN'",
+                   {}, [&](const QSqlQuery &row) { found = row.value(0).toInt(); })) {
+        return false;
+    }
+    count = found;
+    return true;
+}

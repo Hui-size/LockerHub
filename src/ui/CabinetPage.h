@@ -10,13 +10,15 @@ class CabinetSelection;
 class CabinetView;
 class LockerService;
 class LockerTableModel;
+class LockerRepository;
 
 class CabinetPage : public QWidget
 {
     Q_OBJECT
 
 public:
-    explicit CabinetPage(CabinetSelection *selection, LockerService *service, QWidget *parent = nullptr);
+    explicit CabinetPage(CabinetSelection *selection, LockerService *service,
+                         LockerRepository *repository, QWidget *parent = nullptr);
 
 private:
     QWidget *createDetails(QWidget *parent);
@@ -26,6 +28,7 @@ private:
 
     CabinetSelection *selection;
     LockerTableModel *tableModel;
+    LockerRepository *repository;
     int selectedLocker = 0;
     CabinetView *view = nullptr;
     QComboBox *chooser = nullptr;
@@ -38,6 +41,7 @@ private:
     QLabel *doorValue = nullptr;
     QLabel *healthValue = nullptr;
     QLabel *reportedValue = nullptr;
+    QLabel *historyValue = nullptr;
 };
 
 #endif

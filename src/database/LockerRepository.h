@@ -1,0 +1,120 @@
+#ifndef LOCKERHUB_LOCKERREPOSITORY_H
+#define LOCKERHUB_LOCKERREPOSITORY_H
+
+#include "../models/LockerDomain.h"
+
+#include <QCoreApplication>
+#include <QVariantList>
+#include <functional>
+#include <optional>
+
+class DatabaseManager;
+class QSqlQuery;
+
+struct CachedCabinet
+{
+    QString id;
+    QDateTime lastSeenAt;
+};
+
+struct CachedLocker
+{
+    QString id;
+    LockerState state;
+    QDateTime receivedAt;
+};
+
+struct ParcelRecord
+{
+    Parcel parcel;
+    QDateTime createdAt;
+};
+
+struct OperationRecord
+{
+    Operation operation;
+    QString parcelId;
+    QString kind;
+    QDateTime createdAt;
+    QDateTime updatedAt;
+    QString error;
+};
+
+struct AuditRecord
+{
+    QString operationId;
+    QString cabinetId;
+    QString lockerId;
+    QString action;
+    QString result;
+    QDateTime createdAt;
+    QString detail;
+};
+
+struct AlarmRecord
+{
+    QString id;
+    QString cabinetId;
+    QString lockerId;
+    QString code;
+    QString severity;
+    QString status;
+    QDateTime firstAt;
+    QDateTime lastAt;
+    QDateTime confirmedAt;
+    QDateTime resolvedAt;
+    QString note;
+};
+
+class LockerRepository
+{
+    Q_DECLARE_TR_FUNCTIONS(LockerRepository)
+
+public:
+    explicit LockerRepository(const DatabaseManager &manager);
+
+    QString errorText() const { return lastError; }
+
+    bool saveCabinetCache(const Cabinet &cabinet);
+    bool readCabinetCache(const QString &id, std::optional<CachedCabinet> &out);
+    bool readLockerCache(const QString &id, std::optional<CachedLocker> &out);
+
+    bool insertParcel(const ParcelRecord &record);
+    bool readParcels(QList<ParcelRecord> &out);
+    bool updateParcelState(const QString &id, ParcelState expected, ParcelState target);
+    bool removeTerminalParcel(const QString &id);
+
+    bool insertOperation(const OperationRecord &record);
+    bool readOperations(QList<OperationRecord> &out);
+    bool updateOperationStage(const QString &id, OperationState expected,
+                              OperationState target, const QDateTime &now);
+    bool removeTerminalOperation(const QString &id);
+
+    bool appendAudit(const AuditRecord &record);
+    bool readAudit(QList<AuditRecord> &out);
+
+    bool saveAlarm(const AlarmRecord &record);
+    bool readAlarms(QList<AlarmRecord> &out);
+    bool removeResolvedAlarm(const QString &id);
+
+    bool reserveDeposit(const Cabinet &cabinet, const QString &lockerId, const QString &parcelId,
+                        const QString &operationId, const QDateTime &now);
+    bool releaseUnsentReservation(const QString &operationId, const QString &reason, const QDateTime &now);
+    bool recoverUnfinished(const QDateTime &now, int &count);
+    bool countPendingReview(int &count);
+
+private:
+    bool queryRows(const QString &sql, const QVariantList &values,
+                   const std::function<void(const QSqlQuery &)> &consume);
+    bool execute(const QString &sql, const QVariantList &values = {}, bool requireChange = false);
+    bool transaction(const std::function<bool()> &work);
+    bool fail(const QString &message);
+    bool queryPrepared(QSqlQuery &query, const QString &sql, const QVariantList &values);
+    bool markForReview(const QString &operationId, const QString &parcelId, const QDateTime &now,
+                       const QString &reason);
+
+    const DatabaseManager &manager;
+    QString lastError;
+};
+
+#endif
