@@ -7,6 +7,7 @@
 #include "../database/DatabaseManager.h"
 #include "../database/LockerRepository.h"
 #include "../services/LockerService.h"
+#include "../network/TcpServer.h"
 
 #include <QButtonGroup>
 #include <QDateTime>
@@ -15,6 +16,10 @@
 #include <QLockFile>
 #include <QLabel>
 #include <QPushButton>
+#include <QSpinBox>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QVBoxLayout>
 #include <QTimer>
 #include <algorithm>
 
@@ -24,7 +29,8 @@ MainWindow::MainWindow(const QString &databaseFile, QWidget *parent)
       database(std::make_unique<DatabaseManager>()),
       repository(std::make_unique<LockerRepository>(*database)),
       service(new LockerService(this)),
-      selection(new CabinetSelection(service, this))
+      selection(new CabinetSelection(service, this)),
+      tcpServer(new TcpServer(this))
 {
     ui->setupUi(this);
     setupDatabase(databaseFile);
@@ -121,7 +127,7 @@ void MainWindow::setupNavigation()
         {"parcels", tr("存取件"), tr("按步骤办理存件和取件，并查看处理状态。")},
         {"records", tr("运营记录"), tr("查询包裹记录与柜机操作记录。")},
         {"alerts", tr("异常事件"), tr("查看告警进展，并定位相关柜机或格口。")},
-        {"traffic", tr("通信调试"), tr("查看管理端和模拟器的报文与连接情况。")},
+        {"traffic", tr("通信调试"), {}, createConnectionPage()},
     };
 
     auto *navigation = new QButtonGroup(this);
@@ -159,6 +165,73 @@ void MainWindow::setupNavigation()
     navigation->button(ui->pages->currentIndex())->setChecked(true);
 }
 
+QWidget *MainWindow::createConnectionPage()
+{
+    auto *page = new QWidget(ui->pages);
+    auto *pageLayout = new QVBoxLayout(page);
+    pageLayout->setContentsMargins(0, 0, 0, 0);
+    auto *surface = new QFrame(page);
+    pageLayout->addWidget(surface);
+    surface->setObjectName(QStringLiteral("workspaceSurface"));
+    auto *layout = new QVBoxLayout(surface);
+    layout->setContentsMargins(32, 32, 32, 32);
+    layout->setSpacing(12);
+
+    auto *title = new QLabel(tr("通信调试"), surface);
+    title->setObjectName(QStringLiteral("pageTitle"));
+    layout->addWidget(title);
+
+    auto *settings = new QHBoxLayout;
+    auto *portLabel = new QLabel(tr("127.0.0.1 端口"), surface);
+    auto *port = new QSpinBox(surface);
+    port->setObjectName(QStringLiteral("listenerPort"));
+    port->setRange(1, 65535);
+    port->setValue(TcpServer::DefaultPort);
+    portLabel->setBuddy(port);
+    auto *toggle = new QPushButton(tr("启动服务"), surface);
+    toggle->setObjectName(QStringLiteral("listenerToggle"));
+    settings->addWidget(portLabel);
+    settings->addWidget(port);
+    settings->addWidget(toggle);
+    settings->addStretch();
+    layout->addLayout(settings);
+
+    auto *status = new QLabel(surface);
+    status->setObjectName(QStringLiteral("listenerState"));
+    status->setTextFormat(Qt::PlainText);
+    status->setWordWrap(true);
+    layout->addWidget(status);
+    auto *count = new QLabel(surface);
+    count->setObjectName(QStringLiteral("registeredDevices"));
+    layout->addWidget(count);
+    layout->addStretch();
+
+    const auto updateListening = [this, port, toggle, status] {
+        const bool listening = tcpServer->isListening();
+        port->setEnabled(!listening);
+        toggle->setText(listening ? tr("停止服务") : tr("启动服务"));
+        status->setText(listening ? tr("正在监听 127.0.0.1:%1").arg(tcpServer->port())
+                                  : tr("未启动"));
+    };
+    const auto updateCount = [this, count] {
+        count->setText(tr("已注册会话：%1").arg(tcpServer->registeredCount()));
+    };
+    connect(tcpServer, &TcpServer::listeningChanged, surface, updateListening);
+    connect(tcpServer, &TcpServer::deviceRegistered, surface, updateCount);
+    connect(tcpServer, &TcpServer::deviceDisconnected, surface, updateCount);
+    connect(toggle, &QPushButton::clicked, surface, [this, port, status] {
+        if (tcpServer->isListening()) {
+            tcpServer->stop();
+        } else if (!tcpServer->start(static_cast<quint16>(port->value()))) {
+            status->setText(tr("无法监听 127.0.0.1:%1，端口可能已被占用。%2")
+                            .arg(port->value()).arg(tcpServer->listenError()));
+        }
+    });
+    updateListening();
+    updateCount();
+    return page;
+}
+
 void MainWindow::setupStatusBar()
 {
     ui->statusBar->setSizeGripEnabled(false);
@@ -194,6 +267,14 @@ void MainWindow::setupStatusBar()
     auto *tcp = new QLabel(tr("TCP 监听：未启动"), ui->statusBar);
     tcp->setObjectName(QStringLiteral("tcpStatus"));
     ui->statusBar->addWidget(tcp, 1);
+    const auto updateListener = [this, tcp] {
+        const bool listening = tcpServer->isListening();
+        tcp->setText(listening ? tr("TCP 监听：%1").arg(tcpServer->port())
+                               : tr("TCP 监听：未启动"));
+        ui->serviceStatus->setText(listening ? tr("服务监听中") : tr("服务未监听"));
+    };
+    connect(tcpServer, &TcpServer::listeningChanged, tcp, updateListener);
+    updateListener();
 
     auto *pending = new QLabel(tr("待应答命令：未知"), ui->statusBar);
     pending->setObjectName(QStringLiteral("pendingStatus"));

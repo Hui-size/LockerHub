@@ -1,0 +1,50 @@
+#pragma once
+
+#include "FrameDecoder.h"
+
+#include <QHash>
+#include <QTcpServer>
+
+class QTcpSocket;
+
+class TcpServer : public QObject
+{
+    Q_OBJECT
+
+public:
+    static constexpr quint16 DefaultPort = 9000;
+    explicit TcpServer(QObject *parent = nullptr);
+    ~TcpServer() override;
+
+    bool start(quint16 port = DefaultPort);
+    void stop();
+    bool isListening() const { return listener.isListening(); }
+    quint16 port() const { return listener.serverPort(); }
+    int registeredCount() const { return registered.size(); }
+    QString listenError() const { return listener.errorString(); }
+
+signals:
+    void listeningChanged();
+    void deviceRegistered(const QString &deviceId, const QUuid &sessionId);
+    void deviceDisconnected(const QString &deviceId, const QUuid &sessionId);
+    void messageReceived(const LockerProtocol::Message &message);
+
+private:
+    struct Session {
+        LockerProtocol::FrameDecoder decoder;
+        QString deviceId;
+        QUuid sessionId;
+        qint64 lastSequence = 0;
+    };
+
+    void acceptConnections();
+    void readSocket(QTcpSocket *socket);
+    void handleMessage(QTcpSocket *socket, const LockerProtocol::Message &message);
+    void registerDevice(QTcpSocket *socket, const LockerProtocol::Message &message);
+    void removeSocket(QTcpSocket *socket);
+
+    QTcpServer listener;
+    QHash<QTcpSocket *, Session> sessions;
+    QHash<QString, QTcpSocket *> registered;
+    QHash<QString, QUuid> lastSession;
+};

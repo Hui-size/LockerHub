@@ -11,6 +11,7 @@ class LockerService;
 class DatabaseManager;
 class LockerRepository;
 class QLockFile;
+class TcpServer;
 
 namespace Ui {
 class MainWindow;
@@ -25,6 +26,7 @@ public:
 private:
     void setupNavigation();
     void setupStatusBar();
+    QWidget *createConnectionPage();
     void updateClock();
     void setupDatabase(const QString &filePath);
 
@@ -34,6 +36,7 @@ private:
     std::unique_ptr<LockerRepository> repository;
     LockerService *service;
     CabinetSelection *selection;
+    TcpServer *tcpServer;
     QLabel *clockLabel = nullptr;
 };
 
