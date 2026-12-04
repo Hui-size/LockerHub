@@ -19,6 +19,9 @@ public:
     bool start(quint16 port = DefaultPort);
     void stop();
     void disconnectDevice(const QString &deviceId, const QUuid &sessionId);
+    QUuid deviceSession(const QString &deviceId) const;
+    bool sendCommand(const QString &deviceId, const QUuid &sessionId, const QUuid &requestId,
+                     const QJsonObject &payload);
     bool isListening() const { return listener.isListening(); }
     quint16 port() const { return listener.serverPort(); }
     int registeredCount() const { return registered.size(); }
@@ -36,6 +39,7 @@ private:
         QString deviceId;
         QUuid sessionId;
         qint64 lastSequence = 0;
+        qint64 nextOutgoing = 2;
     };
 
     void acceptConnections();

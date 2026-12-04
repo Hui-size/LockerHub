@@ -131,6 +131,7 @@ void DeviceSync::receive(const Message &message)
             const QStringList empty = update->state.occupancy == OccupancyState::Empty
                 ? QStringList{update->lockerId} : QStringList{};
             emit reportApplied(index, empty);
+            emit lockerReportApplied(message);
         }
     }
 }

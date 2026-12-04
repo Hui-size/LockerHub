@@ -18,6 +18,7 @@ public:
     const Cabinet *cabinetAt(int index) const;
     std::optional<int> availableCount(const Cabinet &cabinet) const;
     void setAllocationHolds(const std::optional<QSet<QString>> &held);
+    bool isAllocationHeld(const QString &lockerId) const;
 
     bool applySnapshot(const QString &cabinetId, const QList<LockerUpdate> &updates,
                        const QDateTime &receivedAt);

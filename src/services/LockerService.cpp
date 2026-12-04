@@ -118,6 +118,11 @@ std::optional<int> LockerService::availableCount(const Cabinet &cabinet) const
         }));
 }
 
+bool LockerService::isAllocationHeld(const QString &lockerId) const
+{
+    return !allocationHolds || allocationHolds->contains(lockerId);
+}
+
 void LockerService::setAllocationHolds(const std::optional<QSet<QString>> &held)
 {
     if (held == allocationHolds)

@@ -2,6 +2,7 @@
 #define LOCKERHUB_CABINETPAGE_H
 
 #include <QWidget>
+#include "../models/LockerDomain.h"
 
 class QLabel;
 class QComboBox;
@@ -11,6 +12,8 @@ class CabinetView;
 class LockerService;
 class LockerTableModel;
 class LockerRepository;
+class CommandTracker;
+class QPushButton;
 
 class CabinetPage : public QWidget
 {
@@ -18,17 +21,23 @@ class CabinetPage : public QWidget
 
 public:
     explicit CabinetPage(CabinetSelection *selection, LockerService *service,
-                         LockerRepository *repository, QWidget *parent = nullptr);
+                         LockerRepository *repository, CommandTracker *commands, QWidget *parent = nullptr);
 
 private:
     QWidget *createDetails(QWidget *parent);
     void showDetails(int number);
     void updateCabinet();
     void showLockerTable();
+    void refreshMaintenance();
+    void confirmMaintenance(DoorState target);
 
     CabinetSelection *selection;
     LockerTableModel *tableModel;
     LockerRepository *repository;
+    CommandTracker *commands;
+    QPushButton *maintenanceOpen = nullptr;
+    QPushButton *maintenanceClose = nullptr;
+    QLabel *maintenanceStatus = nullptr;
     int selectedLocker = 0;
     CabinetView *view = nullptr;
     QComboBox *chooser = nullptr;

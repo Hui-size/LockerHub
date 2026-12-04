@@ -69,6 +69,31 @@ void TcpServer::disconnectDevice(const QString &deviceId, const QUuid &sessionId
         socket->abort();
 }
 
+QUuid TcpServer::deviceSession(const QString &deviceId) const
+{
+    const auto it = sessions.constFind(registered.value(deviceId));
+    return it == sessions.cend() ? QUuid{} : it->sessionId;
+}
+
+bool TcpServer::sendCommand(const QString &deviceId, const QUuid &sessionId, const QUuid &requestId,
+                            const QJsonObject &payload)
+{
+    auto *socket = registered.value(deviceId);
+    auto it = sessions.find(socket);
+    if (it == sessions.end() || it->sessionId != sessionId ||
+        socket->state() != QAbstractSocket::ConnectedState)
+        return false;
+
+    LockerProtocol::Error error;
+    const auto bytes = encode({Type::Command, deviceId, sessionId, it->nextOutgoing,
+                               QDateTime::currentDateTimeUtc(), requestId, payload}, error);
+    if (bytes.isEmpty() || socket->write(bytes) != bytes.size())
+        return false;
+
+    ++it->nextOutgoing;
+    return true;
+}
+
 void TcpServer::acceptConnections()
 {
     while (auto *socket = listener.nextPendingConnection()) {

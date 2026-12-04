@@ -13,6 +13,7 @@ class LockerRepository;
 class QLockFile;
 class TcpServer;
 class DeviceSync;
+class CommandTracker;
 
 namespace Ui {
 class MainWindow;
@@ -39,6 +40,7 @@ private:
     CabinetSelection *selection;
     TcpServer *tcpServer;
     DeviceSync *sync;
+    CommandTracker *commands;
     QLabel *clockLabel = nullptr;
 };
 

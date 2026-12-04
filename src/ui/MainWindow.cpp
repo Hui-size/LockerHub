@@ -9,6 +9,7 @@
 #include "../services/LockerService.h"
 #include "../network/TcpServer.h"
 #include "../services/DeviceSync.h"
+#include "../services/CommandTracker.h"
 
 #include <QButtonGroup>
 #include <QDateTime>
@@ -32,7 +33,8 @@ MainWindow::MainWindow(const QString &databaseFile, QWidget *parent)
       service(new LockerService(this)),
       selection(new CabinetSelection(service, this)),
       tcpServer(new TcpServer(this)),
-      sync(new DeviceSync(tcpServer, service, this))
+      sync(new DeviceSync(tcpServer, service, this)),
+      commands(new CommandTracker(tcpServer, sync, service, repository.get(), this))
 {
     ui->setupUi(this);
     setupDatabase(databaseFile);
@@ -40,12 +42,15 @@ MainWindow::MainWindow(const QString &databaseFile, QWidget *parent)
     setupStatusBar();
 }
 
-MainWindow::~MainWindow() = default;
+MainWindow::~MainWindow()
+{
+    tcpServer->stop();
+}
 
 void MainWindow::setupDatabase(const QString &filePath)
 {
     QString error;
-    int pending = 0;
+    int pendingAtStartup = 0;
     if (!database->open(filePath, service->cabinets())) {
         error = database->errorText();
     } else {
@@ -64,7 +69,7 @@ void MainWindow::setupDatabase(const QString &filePath)
         } else if (databaseOwner) {
             int recovered = 0;
             if (!repository->recoverUnfinished(QDateTime::currentDateTimeUtc(), recovered) ||
-                !repository->countPendingReview(pending)) {
+                !repository->countPendingReview(pendingAtStartup)) {
                 error = repository->errorText();
             }
         }
@@ -98,15 +103,19 @@ void MainWindow::setupDatabase(const QString &filePath)
     notice->setTextFormat(Qt::PlainText);
     notice->setWordWrap(true);
     ui->workspaceLayout->insertWidget(0, notice);
-    const auto refreshNotice = [this, notice, pending](QString errorText) {
+    const auto refreshNotice = [this, notice](QString errorText, bool readHolds) {
         QSet<QString> held;
-        int parcels = 0;
-        if (repository->readAllocationHolds(held)) {
-            service->setAllocationHolds(held);
-        } else {
-            service->setAllocationHolds(std::nullopt);
-            if (errorText.isEmpty())
-                errorText = repository->errorText();
+        int parcels = 0, pending = 0;
+        if (!repository->countPendingReview(pending) && errorText.isEmpty())
+            errorText = repository->errorText();
+        if (readHolds) {
+            if (repository->readAllocationHolds(held)) {
+                service->setAllocationHolds(held);
+            } else {
+                service->setAllocationHolds(std::nullopt);
+                if (errorText.isEmpty())
+                    errorText = repository->errorText();
+            }
         }
         if (!repository->countParcelsForReview(parcels) && errorText.isEmpty())
             errorText = repository->errorText();
@@ -121,7 +130,8 @@ void MainWindow::setupDatabase(const QString &filePath)
         notice->setText(messages.join(' '));
         notice->setVisible(!messages.isEmpty());
     };
-    refreshNotice({});
+    refreshNotice({}, true);
+    connect(commands, &CommandTracker::changed, notice, [refreshNotice] { refreshNotice({}, false); });
     connect(sync, &DeviceSync::reportApplied, this, [this, refreshNotice](int index, const QStringList &empty) {
         const auto *cabinet = service->cabinetAt(index);
         QString errorText;
@@ -129,12 +139,12 @@ void MainWindow::setupDatabase(const QString &filePath)
             errorText = tr("包裹核对记录写入失败：%1").arg(repository->errorText());
         if (!repository->saveCabinetCache(*cabinet) && errorText.isEmpty())
             errorText = tr("柜机历史缓存写入失败：%1").arg(repository->errorText());
-        refreshNotice(errorText);
+        refreshNotice(errorText, true);
     });
 }
 void MainWindow::setupNavigation()
 {
-    auto *cabinetPage = new CabinetPage(selection, service, database->isReady() ? repository.get() : nullptr, ui->pages);
+    auto *cabinetPage = new CabinetPage(selection, service, database->isReady() ? repository.get() : nullptr, commands, ui->pages);
     auto *campusPage = new CampusPage(selection, service, ui->pages);
     struct PageDefinition {
         const char *id;
@@ -301,6 +311,11 @@ void MainWindow::setupStatusBar()
     auto *pending = new QLabel(tr("待应答命令：未知"), ui->statusBar);
     pending->setObjectName(QStringLiteral("pendingStatus"));
     ui->statusBar->addWidget(pending, 1);
+    const auto updatePending = [this, pending] {
+        pending->setText(tr("待应答命令：%1").arg(commands->awaitingAck()));
+    };
+    connect(commands, &CommandTracker::changed, pending, updatePending);
+    updatePending();
 
     clockLabel = new QLabel(ui->statusBar);
     clockLabel->setObjectName(QStringLiteral("clockStatus"));

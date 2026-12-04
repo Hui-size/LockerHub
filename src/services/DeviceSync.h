@@ -20,6 +20,7 @@ public:
 
 signals:
     void reportApplied(int cabinetIndex, const QStringList &reportedEmptyLockers);
+    void lockerReportApplied(const LockerProtocol::Message &message);
 
 private:
     struct Snapshot {

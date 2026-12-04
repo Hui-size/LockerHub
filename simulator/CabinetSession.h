@@ -3,6 +3,8 @@
 #include "FrameDecoder.h"
 
 #include <QElapsedTimer>
+#include <QHash>
+#include <functional>
 #include <QJsonArray>
 #include <QTcpSocket>
 #include <QTimer>
@@ -20,11 +22,13 @@ public:
     void setHeartbeatPaused(bool paused);
     bool publishLocker(int index);
     void setLockers(const QJsonArray &value) { lockers = value; }
+    void setDoorWriter(std::function<bool(int, const QString &, const QString &, QString &)> writer);
     void start(const QString &host, quint16 port);
     void stop();
 
 signals:
     void statusChanged();
+    void lockerChanged();
     void activity(const QString &text);
 
 private:
@@ -33,9 +37,19 @@ private:
     void receive();
     void handleRegistration(const LockerProtocol::Message &message);
     void sendHeartbeat();
-    bool send(LockerProtocol::Type type, const QJsonObject &payload);
+    void handleCommand(const LockerProtocol::Message &message);
+    QString executeDoorCommand(const QJsonObject &payload, const QUuid &request);
+    bool send(LockerProtocol::Type type, const QJsonObject &payload, std::optional<QUuid> request = {});
     void report(const QString &text);
 
+    struct Reply {
+        QByteArray commandHash;
+        QJsonObject payload;
+    };
+
+    std::function<bool(int, const QString &, const QString &, QString &)> writeDoor;
+    QHash<QUuid, Reply> replies;
+    qint64 lastIncoming = 0;
     const QString id;
     const QString name;
     QJsonArray lockers;

@@ -27,6 +27,15 @@ SimulatorWindow::SimulatorWindow(const QString &snapshotPath)
     for (const auto &item : store.cabinets()) {
         auto *device = new CabinetSession(item.id, item.name, this);
         device->setLockers(item.lockers);
+        const int index = devices.size();
+        device->setDoorWriter([this, index](int locker, const QString &doorValue,
+                                            const QString &request, QString &error) {
+            return store.saveMaintenanceDoor(index, locker, doorValue, request, error);
+        });
+        connect(device, &CabinetSession::lockerChanged, this, [this, index] {
+            if (cabinet->currentIndex() == index)
+                showCabinet();
+        });
         devices.append(device);
         cabinet->addItem(QStringLiteral("%1 · %2").arg(item.id, item.name));
         connect(device, &CabinetSession::statusChanged, this, &SimulatorWindow::updateControls);

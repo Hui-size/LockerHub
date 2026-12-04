@@ -4,6 +4,7 @@
 #include "../database/LockerRepository.h"
 #include "../models/LockerTableModel.h"
 #include "../services/LockerService.h"
+#include "../services/CommandTracker.h"
 #include "../widgets/CabinetView.h"
 
 #include <QFormLayout>
@@ -14,6 +15,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QMessageBox>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QTableView>
@@ -53,9 +55,9 @@ QWidget *createLegend(QWidget *parent)
 } // namespace
 
 CabinetPage::CabinetPage(CabinetSelection *selection, LockerService *service,
-                         LockerRepository *repository, QWidget *parent)
+                         LockerRepository *repository, CommandTracker *commands, QWidget *parent)
     : QWidget(parent), selection(selection), tableModel(new LockerTableModel(service, this)),
-      repository(repository)
+      repository(repository), commands(commands)
 {
     auto *page = new QVBoxLayout(this);
     page->setContentsMargins(0, 0, 0, 0);
@@ -119,6 +121,7 @@ CabinetPage::CabinetPage(CabinetSelection *selection, LockerService *service,
     panel->addWidget(showTable);
 
     connect(showTable, &QPushButton::clicked, this, &CabinetPage::showLockerTable);
+    connect(commands, &CommandTracker::changed, this, &CabinetPage::refreshMaintenance);
     connect(view, &CabinetView::doorSelected, this, &CabinetPage::showDetails);
     connect(chooser, &QComboBox::currentIndexChanged, selection, &CabinetSelection::select);
     connect(selection, &CabinetSelection::changed, this, &CabinetPage::updateCabinet);
@@ -139,6 +142,8 @@ CabinetPage::CabinetPage(CabinetSelection *selection, LockerService *service,
             view->updateConnection(cabinet);
             if (connectionChanged && selectedLocker > 0) {
                 showDetails(selectedLocker);
+            } else {
+                refreshMaintenance();
             }
         }
     });
@@ -191,8 +196,22 @@ QWidget *CabinetPage::createDetails(QWidget *parent)
     form->addRow(tr("最近上报"), reportedValue);
     form->addRow(tr("历史缓存"), historyValue);
     form->addRow(tr("当前包裹"), new QLabel(tr("未接入"), content));
-    form->addRow(tr("当前操作"), new QLabel(tr("未接入"), content));
+    maintenanceStatus = namedLabel({}, QStringLiteral("maintenanceStatus"), content);
+    maintenanceStatus->setTextFormat(Qt::PlainText);
+    maintenanceStatus->setWordWrap(true);
+    form->addRow(tr("维护状态"), maintenanceStatus);
     layout->addLayout(form);
+    auto *buttons = new QHBoxLayout;
+    maintenanceOpen = new QPushButton(tr("维护开门"), content);
+    maintenanceOpen->setObjectName(QStringLiteral("maintenanceOpen"));
+    maintenanceClose = new QPushButton(tr("维护关门"), content);
+    maintenanceClose->setObjectName(QStringLiteral("maintenanceClose"));
+    buttons->addWidget(maintenanceOpen);
+    buttons->addWidget(maintenanceClose);
+    layout->addLayout(buttons);
+    connect(maintenanceOpen, &QPushButton::clicked, this, [this] { confirmMaintenance(DoorState::Open); });
+    connect(maintenanceClose, &QPushButton::clicked, this, [this] { confirmMaintenance(DoorState::Closed); });
+    refreshMaintenance();
     layout->addStretch();
     return content;
 }
@@ -234,6 +253,44 @@ void CabinetPage::showDetails(int number)
     }
     historyValue->setText(history);
     details->setCurrentIndex(1);
+    refreshMaintenance();
+}
+
+void CabinetPage::refreshMaintenance()
+{
+    const auto *cabinet = selection->current();
+    const bool selected = cabinet && selectedLocker > 0 && selectedLocker <= cabinet->lockers.size();
+    const auto id = selected ? cabinet->lockers.at(selectedLocker - 1).id : QString{};
+    const auto cabinetId = selected ? cabinet->id : QString{};
+    maintenanceOpen->setEnabled(selected && commands->canSend(cabinetId, id, DoorState::Open));
+    maintenanceClose->setEnabled(selected && commands->canSend(cabinetId, id, DoorState::Closed));
+    const auto status = selected ? commands->status(id) : QString{};
+    maintenanceStatus->setText(status.isEmpty() ? tr("暂无维护命令") : status);
+}
+
+void CabinetPage::confirmMaintenance(DoorState target)
+{
+    const auto *cabinet = selection->current();
+    if (!cabinet || selectedLocker < 1 || selectedLocker > cabinet->lockers.size())
+        return;
+
+    const auto cabinetId = cabinet->id;
+    const auto id = cabinet->lockers.at(selectedLocker - 1).id;
+    if (!commands->canSend(cabinetId, id, target))
+        return;
+
+    const auto action = target == DoorState::Open ? tr("开启") : tr("关闭");
+    QMessageBox confirm(QMessageBox::Question, tr("确认柜门维护"),
+        tr("确认%1模拟格口 %2 的柜门？").arg(action, id),
+        QMessageBox::Yes | QMessageBox::No, this);
+    confirm.button(QMessageBox::Yes)->setText(tr("确认"));
+    confirm.button(QMessageBox::No)->setText(tr("取消"));
+    confirm.setDefaultButton(QMessageBox::No);
+    if (confirm.exec() != QMessageBox::Yes)
+        return;
+
+    commands->requestDoor(cabinetId, id, target);
+    refreshMaintenance();
 }
 
 void CabinetPage::showLockerTable()

@@ -420,6 +420,8 @@ bool LockerRepository::recoverUnfinished(const QDateTime &now, int &count)
         const QString reason = tr("程序重启，等待核对");
         for (const auto &entry : pending) {
             if (!markForReview(entry.id, entry.parcelId, now, reason) ||
+                !execute("UPDATE command_records SET status='UNCERTAIN',error=? "
+                         "WHERE operation_id=? AND status IN ('SENT','ACKED')", {reason, entry.id}) ||
                 !appendAudit({entry.id, entry.cabinetId, entry.lockerId, "STARTUP_RECOVERY",
                               "UNCERTAIN", now, reason})) {
                 return false;
@@ -451,6 +453,47 @@ bool LockerRepository::readAllocationHolds(QSet<QString> &out)
         return false;
     out = held;
     return true;
+}
+
+bool LockerRepository::beginMaintenance(const MaintenanceCommand &command, const QDateTime &now,
+                                         const QDateTime &deadline)
+{
+    return transaction([&] {
+        QSet<QString> held;
+        if (!readAllocationHolds(held))
+            return false;
+        if (held.contains(command.lockerId))
+            return fail(tr("格口正被业务或操作占用"));
+
+        return insertOperation({{command.id, command.lockerId, OperationState::Sent}, {}, "MAINTENANCE",
+                                now, now, {}})
+            && execute("UPDATE operations SET session_id=?,deadline_at=? WHERE id=?",
+                       {command.sessionId, writeTime(deadline), command.id}, true)
+            && execute("INSERT INTO command_records(request_id,operation_id,action,cabinet_id,locker_id,"
+                       "session_id,status,sent_at) VALUES (?,?,?,?,?,?,?,?)",
+                       {command.id, command.id, command.action, command.cabinetId,
+                        command.lockerId, command.sessionId, "SENT", writeTime(now)})
+            && appendAudit({command.id, command.cabinetId, command.lockerId, command.action, "SENT", now, {}});
+    });
+}
+
+bool LockerRepository::setMaintenancePhase(const MaintenanceCommand &command, OperationState expected,
+                                            OperationState phase, const QDateTime &now,
+                                            const QDateTime &deadline, const QString &reason, bool receivedAck)
+{
+    const auto source = encode(expected, operationStates);
+    const auto target = encode(phase, operationStates);
+    return transaction([&] {
+        return execute("UPDATE operations SET status=?,updated_at=?,deadline_at=?,error=? "
+                       "WHERE id=? AND session_id=? AND status=?",
+                       {target, writeTime(now), deadline.isValid() ? QVariant(writeTime(deadline)) : QVariant(),
+                        reason, command.id, command.sessionId, source}, true)
+            && execute("UPDATE command_records SET status=?,ack_at=COALESCE(?,ack_at),error=? "
+                       "WHERE request_id=? AND status=?",
+                       {target, receivedAck ? QVariant(writeTime(now)) : QVariant(),
+                        reason, command.id, source}, true)
+            && appendAudit({command.id, command.cabinetId, command.lockerId, command.action, target, now, reason});
+    });
 }
 
 bool LockerRepository::reconcileEmptyStoredParcels(const QString &cabinetId,

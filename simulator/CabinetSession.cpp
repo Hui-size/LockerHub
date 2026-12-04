@@ -1,5 +1,7 @@
 #include "CabinetSession.h"
 
+#include <QCryptographicHash>
+#include <QJsonDocument>
 #include <utility>
 
 using namespace LockerProtocol;
@@ -74,6 +76,7 @@ void CabinetSession::beginConnection()
     decoder = FrameDecoder{};
     sessionId = QUuid::createUuid();
     nextSequence = 1;
+    lastIncoming = 0;
     registered = false;
     report(tr("连接中"));
     attemptTimeout.start(5000);
@@ -111,9 +114,15 @@ void CabinetSession::receive()
         }
 
         const auto &message = *result.message;
-        if (!registered && message.type == Type::RegisterAck && message.deviceId == id &&
-            message.sessionId == sessionId && message.sequence == 1) {
+        if (message.deviceId != id || message.sessionId != sessionId || message.sequence <= lastIncoming)
+            continue;
+
+        if (!registered && message.type == Type::RegisterAck && message.sequence == 1) {
+            lastIncoming = message.sequence;
             handleRegistration(message);
+        } else if (registered && message.type == Type::Command) {
+            lastIncoming = message.sequence;
+            handleCommand(message);
         }
     }
 }
@@ -166,11 +175,112 @@ void CabinetSession::sendHeartbeat()
         send(Type::Heartbeat, {{"uptime_ms", uptime.elapsed()}});
 }
 
-bool CabinetSession::send(Type type, const QJsonObject &payload)
+void CabinetSession::setDoorWriter(std::function<bool(int, const QString &, const QString &, QString &)> writer)
+{
+    writeDoor = std::move(writer);
+}
+
+QString CabinetSession::executeDoorCommand(const QJsonObject &payload, const QUuid &request)
+{
+    const auto action = payload.value("action").toString();
+    const auto lockerId = payload.value("locker_id").toString();
+    const auto params = payload.value("params").toObject();
+    const auto expectedOpen = action == "close_door";
+    for (int index = 0; index < lockers.size(); ++index) {
+        auto row = lockers.at(index).toObject();
+        if (row.value("locker_id").toString() != lockerId)
+            continue;
+        if (row.value("health").toString() != "NORMAL")
+            return QStringLiteral("FAULT");
+        const auto prior = params.value("operation_request_id");
+        if (expectedOpen && !prior.isUndefined() &&
+            QUuid(prior.toString()) != QUuid(row.value("active_request_id").toString()))
+            return QStringLiteral("REQUEST_CONFLICT");
+        const auto door = row.value("door").toString();
+        if (door != (expectedOpen ? "OPEN" : "CLOSED"))
+            return QStringLiteral("INVALID_STATE");
+
+        QString error;
+        const auto target = expectedOpen ? QStringLiteral("CLOSED") : QStringLiteral("OPEN");
+        const auto requestText = request.toString(QUuid::WithoutBraces);
+        if (!writeDoor || !writeDoor(index, target, requestText, error)) {
+            emit activity(tr("%1 柜门状态保存失败：%2").arg(id, error));
+            return QStringLiteral("SAVE_FAILED");
+        }
+
+        row.insert("door", target);
+        row.insert("active_request_id", requestText);
+        lockers.replace(index, row);
+        emit lockerChanged();
+        return {};
+    }
+    return QStringLiteral("UNKNOWN_LOCKER");
+}
+
+void CabinetSession::handleCommand(const Message &message)
+{
+    if (!message.requestId)
+        return;
+
+    const auto request = *message.requestId;
+    const auto &payload = message.payload;
+    const auto action = payload.value("action").toString();
+    const auto locker = payload.value("locker_id");
+    const auto digest = QCryptographicHash::hash(QJsonDocument(payload).toJson(QJsonDocument::Compact),
+                                                 QCryptographicHash::Sha256);
+    const auto prior = replies.constFind(request);
+    if (prior != replies.cend() && prior->commandHash == digest) {
+        emit activity(tr("%1 重复请求，返回已保存的 ACK").arg(id));
+        if (send(Type::Ack, prior->payload, request) && action == "request_snapshot" &&
+            prior->payload.value("ok").toBool())
+            send(Type::Snapshot, {{"lockers", lockers}});
+        return;
+    }
+
+    QString error;
+    if (prior != replies.cend())
+        error = QStringLiteral("REQUEST_CONFLICT");
+    else if (replies.size() >= 1024)
+        error = QStringLiteral("BUSY");
+    else if (payload.value("purpose").toString() != "maintenance")
+        error = QStringLiteral("INVALID_PURPOSE");
+    else if (action != "request_snapshot") {
+        // 快照中保留的最近一次请求编号在模拟器重启后仍能阻止同一请求再执行。
+        bool alreadyApplied = false;
+        for (const auto value : lockers) {
+            if (QUuid(value.toObject().value("active_request_id").toString()) == request) {
+                alreadyApplied = true;
+                break;
+            }
+        }
+        error = alreadyApplied ? QStringLiteral("REQUEST_CONFLICT") : executeDoorCommand(payload, request);
+    }
+
+    const QJsonObject ack{{"action", action}, {"locker_id", locker.isUndefined() ? QJsonValue::Null : locker},
+                          {"ok", error.isEmpty()}, {"error_code", error},
+                          {"message", error.isEmpty() ? "accepted" : "rejected"}};
+    if (prior == replies.cend() && replies.size() < 1024)
+        replies.insert(request, {digest, ack});
+
+    if (!send(Type::Ack, ack, request) || !error.isEmpty())
+        return;
+    if (action == "request_snapshot") {
+        send(Type::Snapshot, {{"lockers", lockers}});
+        return;
+    }
+    for (int index = 0; index < lockers.size(); ++index) {
+        if (lockers.at(index).toObject().value("locker_id") == locker) {
+            publishLocker(index);
+            break;
+        }
+    }
+}
+
+bool CabinetSession::send(Type type, const QJsonObject &payload, std::optional<QUuid> request)
 {
     Error error;
     const Message envelope{type, id, sessionId, nextSequence, QDateTime::currentDateTimeUtc(),
-                           std::nullopt, payload};
+                           request, payload};
     const auto bytes = encode(envelope, error);
     if (bytes.isEmpty() || socket.write(bytes) != bytes.size()) {
         emit activity(tr("%1 发送失败：%2").arg(id, bytes.isEmpty() ? error.detail : socket.errorString()));

@@ -158,12 +158,33 @@ bool SnapshotStore::update(int cabinet, int locker, const QString &door, const Q
         return false;
     }
 
-    auto next = current;
-    auto &target = next[cabinet];
-    auto row = target.lockers.at(locker).toObject();
+    auto row = current.at(cabinet).lockers.at(locker).toObject();
     row.insert("door", door);
     row.insert("occupancy", occupancy);
     row.insert("health", health);
+    row.insert("active_request_id", QJsonValue::Null);
+    return writeLocker(cabinet, locker, row, error);
+}
+
+bool SnapshotStore::saveMaintenanceDoor(int cabinet, int locker, const QString &door,
+                                        const QString &requestId, QString &error)
+{
+    if (!isReady() || cabinet < 0 || cabinet >= current.size() ||
+        locker < 0 || locker >= current.at(cabinet).lockers.size()) {
+        error = label("柜机或格口不可用。");
+        return false;
+    }
+
+    auto row = current.at(cabinet).lockers.at(locker).toObject();
+    row.insert("door", door);
+    row.insert("active_request_id", requestId);
+    return writeLocker(cabinet, locker, row, error);
+}
+
+bool SnapshotStore::writeLocker(int cabinet, int locker, const QJsonObject &row, QString &error)
+{
+    auto next = current;
+    auto &target = next[cabinet];
     target.lockers.replace(locker, row);
     if (!validLockers(current.at(cabinet), target.lockers)) {
         error = label("格口状态无效。");

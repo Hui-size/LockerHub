@@ -68,6 +68,15 @@ struct AlarmRecord
     QString note;
 };
 
+struct MaintenanceCommand
+{
+    QString id;
+    QString cabinetId;
+    QString lockerId;
+    QString sessionId;
+    QString action;
+};
+
 class LockerRepository
 {
     Q_DECLARE_TR_FUNCTIONS(LockerRepository)
@@ -103,6 +112,11 @@ public:
                         const QString &operationId, const QDateTime &now);
     bool releaseUnsentReservation(const QString &operationId, const QString &reason, const QDateTime &now);
     bool recoverUnfinished(const QDateTime &now, int &count);
+    bool beginMaintenance(const MaintenanceCommand &command, const QDateTime &now,
+                          const QDateTime &deadline);
+    bool setMaintenancePhase(const MaintenanceCommand &command, OperationState expected,
+                             OperationState phase, const QDateTime &now, const QDateTime &deadline,
+                             const QString &reason = {}, bool receivedAck = false);
     bool countPendingReview(int &count);
     bool countParcelsForReview(int &count);
     bool readAllocationHolds(QSet<QString> &out);

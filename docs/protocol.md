@@ -62,3 +62,9 @@ ACK 应匹配会话、设备、请求 ID、动作和格口。默认 ACK 超时 3
 ```json
 {"version":1,"type":"state","device_id":"A01","session_id":"3e3cee3c-be67-410e-b75d-7940c9d510cb","seq":6,"timestamp":"2026-12-04T08:30:00.200Z","payload":{"locker_id":"A01-01","door":"OPEN","occupancy":"EMPTY","health":"NORMAL","active_request_id":"96d44a17-deae-421c-a105-5dc7605a5331"}}
 ```
+
+## 模拟维护控制
+
+维护开关门命令使用 purpose=maintenance。主端记录待发操作后下发，按设备、会话、请求 UUID、动作和格口匹配 ACK。只有收到匹配的成功 ACK 和目标门状态上报，主端才完成操作。模拟器通过 state.active_request_id 回传此次 UUID，维护动作只更新门状态。
+
+ACK 默认等待 3 秒，成功 ACK 之后默认等待门状态 5 秒。任一超时或会话断开会保留格口并标记待核对。状态先到时暂存匹配结果。模拟器对相同 UUID 和相同命令复用 ACK，拒绝同 UUID 的不同命令。请求快照在 ACK 后返回全量快照。

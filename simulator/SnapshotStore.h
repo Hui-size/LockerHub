@@ -22,9 +22,12 @@ public:
     bool canReset() const { return owner.isLocked() && defaults.size() == 3; }
     bool update(int cabinet, int locker, const QString &door, const QString &occupancy,
                 const QString &health, QString &error);
+    bool saveMaintenanceDoor(int cabinet, int locker, const QString &door, const QString &requestId,
+                             QString &error);
     bool reset(QString &error);
 
 private:
+    bool writeLocker(int cabinet, int locker, const QJsonObject &row, QString &error);
     bool restore(QString &error);
     bool save(const QList<SimCabinet> &next, QString &error);
 
