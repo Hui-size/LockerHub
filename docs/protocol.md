@@ -1,0 +1,64 @@
+# LockerHub JSON Lines 协议 v1
+
+[全流程开发任务书](LockerHub_全流程开发任务书.md)第 5 章定义双方通信约定。[共享协议](../common/protocol.pri)供 qmake 工程引用。
+
+## 传输与分帧
+
+默认管理端监听 `127.0.0.1:9000`，模拟器发起连接。每条消息为一个紧凑 UTF-8 JSON 对象，发送时加 LF，接收允许 LF 或 CRLF。64 KiB 上限按 JSON 正文字节计算，排除换行分隔符。
+
+每条连接持有一个 `FrameDecoder`。收到字节后调用 `feed()`，它按接收顺序返回完整报文和错误。半帧保留到下一批字节，UTF-8 解码在收齐整帧后执行。非法 UTF-8、非法 JSON 或字段错误仅丢弃该帧。超过长度时返回 `FrameTooLong`，`mustDisconnect()` 置为真，调用方须关闭该连接。错误描述只含固定文字或字段名，便于限长记录。
+
+## 公共字段
+
+| 字段 | 类型与含义 |
+|---|---|
+| `version` | 整数，固定为 1 |
+| `type` | 下表中的消息类型 |
+| `device_id` | `A01`、`B01` 或 `C01` |
+| `session_id` | 模拟器每次连接生成的新 UUID，采用带连字符的非空 UUID |
+| `seq` | 整数，范围 1 至 9007199254740991。每个会话按发送方向从 1 递增 |
+| `timestamp` | UTC ISO 8601 毫秒时间，例如 `2026-12-04T08:30:00.123Z`。接收也支持 `+00:00` |
+| `payload` | 当前消息的 JSON 对象 |
+| `request_id` | `command` 和 `ack` 必填的带连字符非空 UUID，ACK 回传原命令 ID |
+
+## 消息与字段
+
+| 类型 | 方向 | `payload` |
+|---|---|---|
+| `register` | 模拟器 → 主端 | `name` 非空字符串，`locker_count` 固定为 12 |
+| `register_ack` | 主端 → 模拟器 | `ok` 布尔值，失败时 `error` 为非空字符串 |
+| `heartbeat` | 模拟器 → 主端 | `uptime_ms` 非负整数，上限与 `seq` 相同 |
+| `snapshot` | 模拟器 → 主端 | `lockers` 含本柜 12 个唯一格口；每个格口都必须含下行 `state` 的必需字段，另含 `size` |
+| `state` | 模拟器 → 主端 | `locker_id`、`door`、`occupancy`、`health`，`active_request_id` 可空 |
+| `command` | 主端 → 模拟器 | `action`、`locker_id`、`purpose`、`params` 对象 |
+| `ack` | 模拟器 → 主端 | `action`、`locker_id`、`ok` 布尔值、`error_code` 字符串（失败时非空）、`message` 字符串 |
+| `event` | 模拟器 → 主端 | `event_id` UUID、`code` 和 `severity` 非空字符串、`message` 字符串，`locker_id` 与 `related_request_id` 可空 |
+
+- `locker_id` 以本柜编号开头，后接 `-01` 至 `-12`。可空字段可省略或传 JSON `null`。非空的 `active_request_id` 和 `related_request_id` 使用 UUID。
+- `size` 为 `S`、`M`、`L`。门状态为 `UNKNOWN`、`CLOSED`、`OPEN`；占用为 `UNKNOWN`、`EMPTY`、`OCCUPIED`；健康为 `UNKNOWN`、`NORMAL`、`FAULT`。
+- `action` 支持 `open_door`、`close_door`、`request_snapshot`；只有请求快照时的命令及 ACK 允许 `locker_id` 可空。`purpose` 为 `deposit`、`pickup` 或 `maintenance`。关联既有操作的关门命令使用 `params.operation_request_id`，值为 UUID。设备根据会话中的业务上下文判断能否执行。
+- 快照逐项校验，通过后才返回完整消息。示例错误码有 `INVALID_FIELD`、`UNKNOWN_LOCKER`、`OFFLINE`、`BUSY`、`FAULT`、`INVALID_STATE`、`REQUEST_CONFLICT`。
+
+## 会话与业务约定
+
+先注册，注册通过后将设备和会话与连接绑定。重复在线设备连接应被拒绝，旧连接清理后可重连。新会话重置两个发送方向的序号。重复及过旧序号由会话层忽略并记录，旧会话消息不能覆盖新会话。重复命令按请求 ID 返回已知结果，避免重复执行。
+
+心跳间隔为 3 秒，10 秒无合法心跳判离线；在线判定和超时使用本地单调计时。重连采用 1、2、4、8 秒退避并支持手动停止。重连后需注册并同步全量快照，之后才开放控制。
+
+ACK 应匹配会话、设备、请求 ID、动作和格口。默认 ACK 超时 3 秒，一般状态确认 5 秒，业务关门可用 25 秒。成功 ACK 后仍需对应设备状态；状态先到时按关联 ID 缓存，超时标记待核对。快照请求先回 ACK 再发全量快照；其他上报不要求 command ACK。可发新快照请求核对，开门超时后禁止自动重发。
+
+## 示例
+
+以下是协议样例，实际传输时在每条末尾追加 LF。
+
+```json
+{"version":1,"type":"command","device_id":"A01","session_id":"3e3cee3c-be67-410e-b75d-7940c9d510cb","seq":2,"timestamp":"2026-12-04T08:30:00.123Z","request_id":"96d44a17-deae-421c-a105-5dc7605a5331","payload":{"action":"open_door","locker_id":"A01-01","purpose":"deposit","params":{}}}
+```
+
+```json
+{"version":1,"type":"ack","device_id":"A01","session_id":"3e3cee3c-be67-410e-b75d-7940c9d510cb","seq":5,"timestamp":"2026-12-04T08:30:00.180Z","request_id":"96d44a17-deae-421c-a105-5dc7605a5331","payload":{"action":"open_door","locker_id":"A01-01","ok":true,"error_code":"","message":"accepted"}}
+```
+
+```json
+{"version":1,"type":"state","device_id":"A01","session_id":"3e3cee3c-be67-410e-b75d-7940c9d510cb","seq":6,"timestamp":"2026-12-04T08:30:00.200Z","payload":{"locker_id":"A01-01","door":"OPEN","occupancy":"EMPTY","health":"NORMAL","active_request_id":"96d44a17-deae-421c-a105-5dc7605a5331"}}
+```

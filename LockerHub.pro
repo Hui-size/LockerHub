@@ -38,3 +38,5 @@ HEADERS += \
 
 FORMS += src/ui/MainWindow.ui
 RESOURCES += resources/lockerhub.qrc
+
+include(common/protocol.pri)
