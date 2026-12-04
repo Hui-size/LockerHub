@@ -80,6 +80,12 @@ struct LockerCommand
     CommandPurpose purpose = CommandPurpose::Maintenance;
 };
 
+struct DepositReceipt
+{
+    QString parcelId;
+    QString code;
+};
+
 class LockerRepository
 {
     Q_DECLARE_TR_FUNCTIONS(LockerRepository)
@@ -122,6 +128,7 @@ public:
     bool setCommandPhase(const LockerCommand &command, OperationState expected,
                              OperationState phase, const QDateTime &now, const QDateTime &deadline,
                              const QString &reason = {}, bool receivedAck = false);
+    bool completeDeposit(const LockerCommand &command, const QDateTime &now, DepositReceipt &out);
     bool countPendingReview(int &count);
     bool countParcelsForReview(int &count);
     bool readAllocationHolds(QSet<QString> &out);

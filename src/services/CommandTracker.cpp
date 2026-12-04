@@ -168,8 +168,10 @@ void CommandTracker::observeDoor(const Message &message)
         finish(lockerId, OperationState::Uncertain, tr("格口上报故障，存件结果待核对"));
         return;
     }
-    if (it->phase == OperationState::WaitClose)
+    if (it->phase == OperationState::WaitClose) {
+        observeDepositClose(it->command, message.payload);
         return;
+    }
 
     const auto target = it->target == DoorState::Open ? QStringLiteral("OPEN") : QStringLiteral("CLOSED");
     it->doorConfirmed = QUuid(message.payload.value("active_request_id").toString()) == QUuid(it->command.id)
@@ -177,6 +179,36 @@ void CommandTracker::observeDoor(const Message &message)
     // 先到的有效状态暂存，只有同一请求 ACK 匹配后才完成。
     if (it->doorConfirmed && it->phase == OperationState::Acked)
         confirmDoor(lockerId, it->command.purpose);
+}
+
+void CommandTracker::observeDepositClose(const LockerCommand &pendingCommand, const QJsonObject &state)
+{
+    const LockerCommand command = pendingCommand;
+    const bool related = QUuid(state.value("active_request_id").toString()) == QUuid(command.id);
+    const auto occupancy = state.value("occupancy").toString();
+    if (state.value("door").toString() != "CLOSED") {
+        if (related && occupancy == "OCCUPIED" && state.value("health").toString() == "NORMAL")
+            publish(command, tr("已模拟放入，等待关闭柜门"));
+        return;
+    }
+
+    if (!related || occupancy != "OCCUPIED" || state.value("health").toString() != "NORMAL") {
+        const auto reason = related && occupancy == "EMPTY" ? tr("空门已关闭，存件待核对")
+                                                            : tr("关门状态与存件操作不一致，待核对");
+        finish(command.lockerId, OperationState::Uncertain, reason);
+        return;
+    }
+
+    DepositReceipt receipt;
+    if (!repository->completeDeposit(command, QDateTime::currentDateTimeUtc(), receipt)) {
+        finish(command.lockerId, OperationState::Uncertain, tr("存件写入失败，等待核对"));
+        return;
+    }
+
+    pending.remove(command.lockerId);
+    refreshHolds();
+    publish(command, tr("存件成功"));
+    emit depositCompleted(receipt.parcelId, command.lockerId, receipt.code);
 }
 
 void CommandTracker::confirmDoor(const QString &lockerId, CommandPurpose purpose)

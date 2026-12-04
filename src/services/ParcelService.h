@@ -28,6 +28,7 @@ public:
 
 signals:
     void statusChanged();
+    void depositCompleted(const QString &parcelId, const QString &lockerId, const QString &code);
 
 private:
     LockerService *lockers;

@@ -12,6 +12,7 @@ ParcelService::ParcelService(LockerService *lockers, LockerRepository *repositor
     : QObject(parent), lockers(lockers), repository(repository), commands(commands)
 {
     connect(commands, &CommandTracker::changed, this, &ParcelService::statusChanged);
+    connect(commands, &CommandTracker::depositCompleted, this, &ParcelService::depositCompleted);
 }
 
 const QList<Cabinet> &ParcelService::cabinets() const

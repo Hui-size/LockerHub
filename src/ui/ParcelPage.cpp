@@ -7,6 +7,7 @@
 #include <QFrame>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QVBoxLayout>
 
@@ -63,6 +64,18 @@ ParcelPage::ParcelPage(ParcelService *service, QWidget *parent)
     connect(start, &QPushButton::clicked, this, &ParcelPage::submit);
     connect(number, &QLineEdit::returnPressed, this, &ParcelPage::submit);
     connect(service, &ParcelService::statusChanged, this, &ParcelPage::refreshResult);
+    connect(service, &ParcelService::depositCompleted, this,
+            [this](const QString &parcelId, const QString &lockerId, const QString &code) {
+        auto *dialog = new QMessageBox(QMessageBox::Information, tr("存件成功"),
+            tr("包裹 %1 · 格口 %2\n\n取件码  %3\n有效期 72 小时。请在关闭本窗口前记下取件码。")
+                .arg(parcelId, lockerId, code),
+            QMessageBox::Ok, window());
+        dialog->setTextFormat(Qt::PlainText);
+        dialog->setObjectName(QStringLiteral("pickupCodeReceipt"));
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->button(QMessageBox::Ok)->setText(tr("完成"));
+        dialog->open();
+    });
 }
 
 void ParcelPage::beginForCabinet(const QString &cabinetId)

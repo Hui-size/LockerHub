@@ -72,3 +72,7 @@ ACK 默认等待 3 秒，成功 ACK 之后默认等待门状态 5 秒。任一�
 ## 存件开门
 
 主端完成业务预留后使用 purpose=deposit 的 open_door。预留操作编号与 request_id 一致。模拟器先校验目标格口为关闭、空闲、健康，再保存开启状态并回 ACK 和关联的 state。已开始存件的格口拒绝其他开关门命令。成功 ACK 和关联的 OPEN 到齐后，主端进入 WAIT_CLOSE。
+
+## 存件办结状态
+
+模拟放入后上报 OPEN + OCCUPIED。用户在模拟器关闭柜门时上报 CLOSED 及当前占用。两种 state 均沿用存件开门的 active_request_id。主端只在等待关门阶段接受同一会话、格口及请求 UUID 的 CLOSED + OCCUPIED + NORMAL 作为办结证据。取件码仅由管理端在事务提交后展示。

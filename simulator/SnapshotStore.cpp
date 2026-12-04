@@ -195,6 +195,38 @@ bool SnapshotStore::saveCommandDoor(int cabinet, int locker, const QString &door
     return writeLocker(cabinet, locker, row, error);
 }
 
+bool SnapshotStore::canApplyDeposit(int cabinet, int locker, DepositAction action) const
+{
+    if (!isReady() || cabinet < 0 || cabinet >= current.size() ||
+        locker < 0 || locker >= current.at(cabinet).lockers.size())
+        return false;
+
+    const auto row = current.at(cabinet).lockers.at(locker).toObject();
+    const auto occupancy = row.value("occupancy").toString();
+    return row.value("active_purpose").toString() == "deposit" &&
+        !QUuid(row.value("active_request_id").toString()).isNull() &&
+        row.value("door").toString() == "OPEN" && row.value("health").toString() == "NORMAL" &&
+        (occupancy == "EMPTY" || (action == DepositAction::Close && occupancy == "OCCUPIED"));
+}
+
+bool SnapshotStore::applyDeposit(int cabinet, int locker, DepositAction action, QString &error)
+{
+    if (!canApplyDeposit(cabinet, locker, action)) {
+        error = label("只能操作已开启、健康的存件格口。");
+        return false;
+    }
+
+    auto row = current.at(cabinet).lockers.at(locker).toObject();
+    if (action == DepositAction::Put) {
+        row.insert("occupancy", QStringLiteral("OCCUPIED"));
+    } else {
+        // 关门上报仍携带存件 UUID，主端据此核对当前操作。
+        row.insert("door", QStringLiteral("CLOSED"));
+        row.remove("active_purpose");
+    }
+    return writeLocker(cabinet, locker, row, error);
+}
+
 bool SnapshotStore::writeLocker(int cabinet, int locker, const QJsonObject &row, QString &error)
 {
     auto next = current;

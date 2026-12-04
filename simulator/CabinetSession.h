@@ -18,6 +18,7 @@ public:
     ~CabinetSession() override;
     QString status() const { return statusText; }
     bool isRequested() const { return requested; }
+    bool isRegistered() const { return registered; }
     bool isHeartbeatPaused() const { return heartbeatPaused; }
     void setHeartbeatPaused(bool paused);
     bool publishLocker(int index);

@@ -26,6 +26,7 @@ public:
 
 signals:
     void changed();
+    void depositCompleted(const QString &parcelId, const QString &lockerId, const QString &code);
 
 private:
     struct Pending {
@@ -42,6 +43,7 @@ private:
     void confirmDoor(const QString &lockerId, CommandPurpose purpose);
     void receiveAck(const LockerProtocol::Message &message);
     void observeDoor(const LockerProtocol::Message &message);
+    void observeDepositClose(const LockerCommand &command, const QJsonObject &state);
     void finish(const QString &lockerId, OperationState result, const QString &text, bool receivedAck = false);
     void refreshHolds();
     void publish(const LockerCommand &command, const QString &text);

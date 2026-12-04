@@ -27,6 +27,7 @@ private:
     void showCabinet();
     void showLocker();
     void applyState();
+    void applyDeposit(DepositAction action);
     void resetState();
     void log(const QString &text);
 
@@ -43,6 +44,8 @@ private:
     QPushButton *disconnectAll = nullptr;
     QPushButton *apply = nullptr;
     QPushButton *reset = nullptr;
+    QPushButton *putParcel = nullptr;
+    QPushButton *closeDepositDoor = nullptr;
     QCheckBox *testMode = nullptr;
     QCheckBox *pauseHeartbeat = nullptr;
     QComboBox *door = nullptr;

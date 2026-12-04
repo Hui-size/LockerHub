@@ -72,6 +72,8 @@ SimulatorWindow::SimulatorWindow(const QString &snapshotPath)
             devices.at(cabinet->currentIndex())->setHeartbeatPaused(paused);
     });
     connect(apply, &QPushButton::clicked, this, &SimulatorWindow::applyState);
+    connect(putParcel, &QPushButton::clicked, this, [this] { applyDeposit(DepositAction::Put); });
+    connect(closeDepositDoor, &QPushButton::clicked, this, [this] { applyDeposit(DepositAction::Close); });
     connect(reset, &QPushButton::clicked, this, &SimulatorWindow::resetState);
 
     notice->setToolTip(store.filePath());
@@ -147,6 +149,17 @@ void SimulatorWindow::buildUi()
     table->setAlternatingRowColors(true);
     workspace->addWidget(table, 1);
 
+    auto *actions = new QVBoxLayout;
+    auto *depositPanel = new QGroupBox(tr("存件操作"), root);
+    auto *depositButtons = new QVBoxLayout(depositPanel);
+    putParcel = new QPushButton(tr("模拟放入"), depositPanel);
+    putParcel->setObjectName(QStringLiteral("putDepositParcel"));
+    closeDepositDoor = new QPushButton(tr("关闭柜门"), depositPanel);
+    closeDepositDoor->setObjectName(QStringLiteral("closeDepositDoor"));
+    depositButtons->addWidget(putParcel);
+    depositButtons->addWidget(closeDepositDoor);
+    actions->addWidget(depositPanel);
+
     auto *editor = new QGroupBox(tr("本地测试状态"), root);
     auto *form = new QFormLayout(editor);
     testMode = new QCheckBox(tr("启用测试模式"), editor);
@@ -179,7 +192,9 @@ void SimulatorWindow::buildUi()
     form->addRow(tr("健康"), health);
     form->addRow(apply);
     form->addRow(reset);
-    workspace->addWidget(editor);
+    actions->addWidget(editor);
+    actions->addStretch();
+    workspace->addLayout(actions);
     outer->addLayout(workspace, 1);
 
     notice = new QLabel(root);
@@ -236,6 +251,10 @@ void SimulatorWindow::updateControls()
     health->setEnabled(editable);
     apply->setEnabled(editable);
     reset->setEnabled(active == 0 && store.canReset());
+    const bool registered = selected && selected->isRegistered();
+    const int row = table->currentRow();
+    putParcel->setEnabled(registered && store.canApplyDeposit(index, row, DepositAction::Put));
+    closeDepositDoor->setEnabled(registered && store.canApplyDeposit(index, row, DepositAction::Close));
 }
 
 void SimulatorWindow::showCabinet()
@@ -300,6 +319,32 @@ void SimulatorWindow::applyState()
     const auto id = lockers.at(row).toObject().value("locker_id").toString();
     notice->setText(device->publishLocker(row) ? tr("已保存并发送 %1 的状态。").arg(id)
         : tr("已保存 %1 的本地状态。下次注册时包含在快照中。").arg(id));
+    showCabinet();
+}
+
+void SimulatorWindow::applyDeposit(DepositAction action)
+{
+    const int index = cabinet->currentIndex();
+    const int row = table->currentRow();
+    if (index < 0 || !devices.at(index)->isRegistered())
+        return;
+
+    QString error;
+    if (!store.applyDeposit(index, row, action, error)) {
+        notice->setText(tr("存件操作失败：%1").arg(error));
+        return;
+    }
+
+    auto *device = devices.at(index);
+    const auto &lockers = store.cabinets().at(index).lockers;
+    const auto id = lockers.at(row).toObject().value("locker_id").toString();
+    device->setLockers(lockers);
+    if (device->publishLocker(row)) {
+        notice->setText(action == DepositAction::Put ? tr("已放入 %1 并上报占用。").arg(id)
+                                                   : tr("已关闭 %1 并上报柜门状态。").arg(id));
+    } else {
+        notice->setText(tr("已保存 %1 的本地状态，上报未完成。").arg(id));
+    }
     showCabinet();
 }
 

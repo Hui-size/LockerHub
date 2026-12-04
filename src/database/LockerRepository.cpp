@@ -1,6 +1,8 @@
 #include "LockerRepository.h"
 #include "DatabaseManager.h"
 
+#include <QCryptographicHash>
+#include <QRandomGenerator>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QStringList>
@@ -41,6 +43,22 @@ QString writeTime(const QDateTime &value)
 QString nullableId(const QString &value)
 {
     return value.isEmpty() ? QString() : value;
+}
+
+QByteArray pickupHash(const QByteArray &salt, const QString &code)
+{
+    return QCryptographicHash::hash(salt + code.toLatin1(), QCryptographicHash::Sha256);
+}
+
+bool equalHash(const QByteArray &left, const QByteArray &right)
+{
+    if (left.size() != right.size())
+        return false;
+
+    unsigned char difference = 0;
+    for (qsizetype index = 0; index < left.size(); ++index)
+        difference |= static_cast<unsigned char>(left.at(index) ^ right.at(index));
+    return difference == 0;
 }
 
 bool isForwardStage(OperationState from, OperationState to)
@@ -527,6 +545,68 @@ bool LockerRepository::setCommandPhase(const LockerCommand &command, OperationSt
                         reason, command.id, source}, true)
             && appendAudit({command.id, command.cabinetId, command.lockerId, command.action, target, now, reason});
     });
+}
+
+bool LockerRepository::completeDeposit(const LockerCommand &command, const QDateTime &now, DepositReceipt &out)
+{
+    out = {};
+    if (command.purpose != CommandPurpose::Deposit || !now.isValid())
+        return fail(tr("存件完成请求无效"));
+
+    DepositReceipt receipt;
+    const bool saved = transaction([&] {
+        if (!queryRows("SELECT p.id FROM operations o JOIN parcels p ON p.id=o.parcel_id "
+                       "JOIN lockers l ON l.id=o.locker_id WHERE o.id=? AND o.session_id=? "
+                       "AND o.locker_id=? AND l.cabinet_id=? AND o.kind='DEPOSIT' AND o.status='WAIT_CLOSE' "
+                       "AND p.locker_id=o.locker_id AND p.status='PENDING_DEPOSIT'",
+                       {command.id, command.sessionId, command.lockerId, command.cabinetId},
+                       [&](const QSqlQuery &row) { receipt.parcelId = row.value(0).toString(); }))
+            return false;
+        if (receipt.parcelId.isEmpty())
+            return fail(tr("存件操作不在等待关门阶段"));
+
+        // 检查和生成处于同一个写事务，两个存件不会获得相同的有效码。
+        QList<QPair<QByteArray, QByteArray>> activeCodes;
+        if (!queryRows("SELECT code_salt,code_hash FROM parcels "
+                       "WHERE status IN ('STORED','PENDING_PICKUP','RECONCILE_REQUIRED') "
+                       "AND code_expires_at>? AND code_salt IS NOT NULL AND code_hash IS NOT NULL",
+                       {writeTime(now)}, [&](const QSqlQuery &row) {
+                           activeCodes.append({row.value(0).toByteArray(), row.value(1).toByteArray()});
+                       }))
+            return false;
+
+        auto *random = QRandomGenerator::system();
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            const auto candidate = QString::number(random->bounded(1000000)).rightJustified(6, QLatin1Char('0'));
+            const bool used = std::any_of(activeCodes.cbegin(), activeCodes.cend(), [&](const auto &active) {
+                return equalHash(pickupHash(active.first, candidate), active.second);
+            });
+            if (!used) {
+                receipt.code = candidate;
+                break;
+            }
+        }
+        if (receipt.code.isEmpty())
+            return fail(tr("无法分配唯一取件码"));
+
+        quint32 saltWords[4];
+        random->fillRange(saltWords, 4);
+        const QByteArray salt(reinterpret_cast<const char *>(saltWords), sizeof saltWords);
+        const auto depositTime = writeTime(now);
+        const auto expires = writeTime(now.addSecs(72 * 60 * 60));
+        return execute("UPDATE parcels SET status='STORED',code_hash=?,code_salt=?,code_expires_at=?,deposited_at=? "
+                       "WHERE id=? AND status='PENDING_DEPOSIT'",
+                       {pickupHash(salt, receipt.code), salt, expires, depositTime, receipt.parcelId}, true)
+            && execute("UPDATE operations SET status='SUCCEEDED',updated_at=?,deadline_at=NULL,error='' "
+                       "WHERE id=? AND status='WAIT_CLOSE'", {depositTime, command.id}, true)
+            && execute("UPDATE command_records SET status='SUCCEEDED',error='' "
+                       "WHERE request_id=? AND status='WAIT_CLOSE'", {command.id}, true)
+            && appendAudit({command.id, command.cabinetId, command.lockerId, "DEPOSIT_COMPLETED", "SUCCEEDED", now,
+                            tr("已核对柜门关闭且格口占用")});
+    });
+    if (saved)
+        out = receipt;
+    return saved;
 }
 
 bool LockerRepository::reconcileEmptyStoredParcels(const QString &cabinetId,
