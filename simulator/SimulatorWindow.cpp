@@ -2,6 +2,7 @@
 
 #include "CabinetSession.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
 #include <QFormLayout>
@@ -49,6 +50,17 @@ SimulatorWindow::SimulatorWindow(const QString &snapshotPath)
     connect(disconnectAll, &QPushButton::clicked, this, [this] {
         for (auto *device : devices)
             device->stop();
+    });
+    connect(testMode, &QCheckBox::toggled, this, [this](bool enabled) {
+        if (!enabled) {
+            for (auto *device : devices)
+                device->setHeartbeatPaused(false);
+        }
+        updateControls();
+    });
+    connect(pauseHeartbeat, &QCheckBox::toggled, this, [this](bool paused) {
+        if (testMode->isChecked() && cabinet->currentIndex() >= 0)
+            devices.at(cabinet->currentIndex())->setHeartbeatPaused(paused);
     });
     connect(apply, &QPushButton::clicked, this, &SimulatorWindow::applyState);
     connect(reset, &QPushButton::clicked, this, &SimulatorWindow::resetState);
@@ -128,6 +140,12 @@ void SimulatorWindow::buildUi()
 
     auto *editor = new QGroupBox(tr("本地测试状态"), root);
     auto *form = new QFormLayout(editor);
+    testMode = new QCheckBox(tr("启用测试模式"), editor);
+    testMode->setObjectName(QStringLiteral("testMode"));
+    pauseHeartbeat = new QCheckBox(tr("暂停当前柜机心跳"), editor);
+    pauseHeartbeat->setObjectName(QStringLiteral("pauseHeartbeat"));
+    form->addRow(testMode);
+    form->addRow(pauseHeartbeat);
     door = new QComboBox(editor);
     door->setObjectName(QStringLiteral("testDoor"));
     door->addItem(tr("关闭"), QStringLiteral("CLOSED"));
@@ -143,7 +161,7 @@ void SimulatorWindow::buildUi()
     health->addItem(tr("正常"), QStringLiteral("NORMAL"));
     health->addItem(tr("故障"), QStringLiteral("FAULT"));
     health->addItem(tr("未知"), QStringLiteral("UNKNOWN"));
-    apply = new QPushButton(tr("保存选中格口"), editor);
+    apply = new QPushButton(tr("保存并上报选中格口"), editor);
     apply->setObjectName(QStringLiteral("saveLocker"));
     reset = new QPushButton(tr("重置演示快照…"), editor);
     reset->setObjectName(QStringLiteral("resetSnapshot"));
@@ -199,7 +217,11 @@ void SimulatorWindow::updateControls()
     connectAll->setEnabled(endpointReady && active < devices.size());
     disconnectAll->setEnabled(active > 0);
 
-    const bool editable = store.isReady() && table->currentRow() >= 0;
+    const bool testing = testMode->isChecked();
+    const QSignalBlocker pauseBlocker(pauseHeartbeat);
+    pauseHeartbeat->setChecked(selected && selected->isHeartbeatPaused());
+    pauseHeartbeat->setEnabled(testing && selectedActive);
+    const bool editable = testing && store.isReady() && table->currentRow() >= 0;
     door->setEnabled(editable);
     occupancy->setEnabled(editable);
     health->setEnabled(editable);
@@ -251,6 +273,9 @@ void SimulatorWindow::showLocker()
 
 void SimulatorWindow::applyState()
 {
+    if (!testMode->isChecked())
+        return;
+
     const int index = cabinet->currentIndex();
     const int row = table->currentRow();
     QString error;
@@ -261,9 +286,11 @@ void SimulatorWindow::applyState()
         return;
     }
     const auto &lockers = store.cabinets().at(index).lockers;
-    devices.at(index)->setLockers(lockers);
-    notice->setText(tr("已保存 %1 的本地状态。下次注册时包含在快照中。")
-                    .arg(lockers.at(row).toObject().value("locker_id").toString()));
+    auto *device = devices.at(index);
+    device->setLockers(lockers);
+    const auto id = lockers.at(row).toObject().value("locker_id").toString();
+    notice->setText(device->publishLocker(row) ? tr("已保存并发送 %1 的状态。").arg(id)
+        : tr("已保存 %1 的本地状态。下次注册时包含在快照中。").arg(id));
     showCabinet();
 }
 

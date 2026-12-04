@@ -61,6 +61,14 @@ void TcpServer::stop()
     emit listeningChanged();
 }
 
+void TcpServer::disconnectDevice(const QString &deviceId, const QUuid &sessionId)
+{
+    auto *socket = registered.value(deviceId);
+    const auto it = sessions.constFind(socket);
+    if (it != sessions.cend() && it->sessionId == sessionId)
+        socket->abort();
+}
+
 void TcpServer::acceptConnections()
 {
     while (auto *socket = listener.nextPendingConnection()) {

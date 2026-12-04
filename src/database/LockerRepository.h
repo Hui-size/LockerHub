@@ -5,6 +5,8 @@
 
 #include <QCoreApplication>
 #include <QVariantList>
+#include <QSet>
+#include <QStringList>
 #include <functional>
 #include <optional>
 
@@ -102,6 +104,10 @@ public:
     bool releaseUnsentReservation(const QString &operationId, const QString &reason, const QDateTime &now);
     bool recoverUnfinished(const QDateTime &now, int &count);
     bool countPendingReview(int &count);
+    bool countParcelsForReview(int &count);
+    bool readAllocationHolds(QSet<QString> &out);
+    bool reconcileEmptyStoredParcels(const QString &cabinetId, const QStringList &emptyLockers,
+                                     const QDateTime &now);
 
 private:
     bool queryRows(const QString &sql, const QVariantList &values,

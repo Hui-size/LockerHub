@@ -16,6 +16,9 @@ public:
     ~CabinetSession() override;
     QString status() const { return statusText; }
     bool isRequested() const { return requested; }
+    bool isHeartbeatPaused() const { return heartbeatPaused; }
+    void setHeartbeatPaused(bool paused);
+    bool publishLocker(int index);
     void setLockers(const QJsonArray &value) { lockers = value; }
     void start(const QString &host, quint16 port);
     void stop();
@@ -50,4 +53,5 @@ private:
     int retrySeconds = 1;
     bool requested = false;
     bool registered = false;
+    bool heartbeatPaused = false;
 };

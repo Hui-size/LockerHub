@@ -18,6 +18,7 @@ public:
 
     bool start(quint16 port = DefaultPort);
     void stop();
+    void disconnectDevice(const QString &deviceId, const QUuid &sessionId);
     bool isListening() const { return listener.isListening(); }
     quint16 port() const { return listener.serverPort(); }
     int registeredCount() const { return registered.size(); }

@@ -10,6 +10,7 @@ SOURCES += \
     src/models/LockerDomain.cpp \
     src/models/LockerTableModel.cpp \
     src/services/LockerService.cpp \
+    src/services/DeviceSync.cpp \
     src/network/TcpServer.cpp \
     src/ui/MainWindow.cpp \
     src/ui/PlaceholderPage.cpp \
@@ -27,6 +28,7 @@ HEADERS += \
     src/models/LockerDomain.h \
     src/models/LockerTableModel.h \
     src/services/LockerService.h \
+    src/services/DeviceSync.h \
     src/network/TcpServer.h \
     src/ui/MainWindow.h \
     src/ui/PlaceholderPage.h \

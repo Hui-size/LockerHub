@@ -434,6 +434,56 @@ bool LockerRepository::recoverUnfinished(const QDateTime &now, int &count)
     return ok;
 }
 
+bool LockerRepository::countParcelsForReview(int &count)
+{
+    return queryRows("SELECT COUNT(*) FROM parcels WHERE status='RECONCILE_REQUIRED'",
+                     {}, [&](const QSqlQuery &row) { count = row.value(0).toInt(); });
+}
+
+bool LockerRepository::readAllocationHolds(QSet<QString> &out)
+{
+    QSet<QString> held;
+    if (!queryRows("SELECT locker_id FROM parcels "
+                   "WHERE status IN ('PENDING_DEPOSIT','STORED','PENDING_PICKUP','RECONCILE_REQUIRED') "
+                   "UNION SELECT locker_id FROM operations "
+                   "WHERE status IN ('RESERVED','SENT','ACKED','WAIT_CLOSE','UNCERTAIN')",
+                   {}, [&](const QSqlQuery &row) { held.insert(row.value(0).toString()); }))
+        return false;
+    out = held;
+    return true;
+}
+
+bool LockerRepository::reconcileEmptyStoredParcels(const QString &cabinetId,
+                                                   const QStringList &emptyLockers, const QDateTime &now)
+{
+    if (emptyLockers.isEmpty())
+        return true;
+    if (!now.isValid())
+        return fail(tr("包裹核对时间无效"));
+
+    // 空传感器可能是正常存取件阶段，只核对已经完成入柜的包裹。
+    return transaction([&] {
+        for (const auto &lockerId : emptyLockers) {
+            QString parcelId;
+            if (!queryRows("SELECT p.id FROM parcels p JOIN lockers l ON l.id=p.locker_id "
+                           "WHERE l.cabinet_id=? AND l.id=? AND p.status='STORED'",
+                           {cabinetId, lockerId}, [&](const QSqlQuery &row) {
+                parcelId = row.value(0).toString();
+            })) {
+                return false;
+            }
+
+            if (!parcelId.isEmpty() &&
+                (!updateParcelState(parcelId, ParcelState::Stored, ParcelState::ReconcileRequired) ||
+                 !appendAudit({{}, cabinetId, lockerId, "OCCUPANCY_CONFLICT", "RECONCILE_REQUIRED",
+                               now, tr("已入柜包裹对应的传感器上报空闲")}))) {
+                return false;
+            }
+        }
+        return true;
+    });
+}
+
 bool LockerRepository::countPendingReview(int &count)
 {
     int found = 0;

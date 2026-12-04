@@ -58,6 +58,7 @@ void CabinetSession::stop()
         return;
     requested = false;
     registered = false;
+    heartbeatPaused = false;
     retry.stop();
     attemptTimeout.stop();
     heartbeat.stop();
@@ -138,9 +139,30 @@ void CabinetSession::handleRegistration(const Message &message)
     }
 }
 
+void CabinetSession::setHeartbeatPaused(bool paused)
+{
+    if (heartbeatPaused == paused)
+        return;
+
+    heartbeatPaused = paused;
+    emit activity(paused ? tr("%1 已暂停心跳").arg(id) : tr("%1 已恢复心跳").arg(id));
+    if (!paused)
+        sendHeartbeat();
+}
+
+bool CabinetSession::publishLocker(int index)
+{
+    if (!registered || index < 0 || index >= lockers.size())
+        return false;
+
+    auto state = lockers.at(index).toObject();
+    state.remove("size");
+    return send(Type::State, state);
+}
+
 void CabinetSession::sendHeartbeat()
 {
-    if (registered)
+    if (registered && !heartbeatPaused)
         send(Type::Heartbeat, {{"uptime_ms", uptime.elapsed()}});
 }
 

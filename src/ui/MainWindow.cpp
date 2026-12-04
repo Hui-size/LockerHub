@@ -8,6 +8,7 @@
 #include "../database/LockerRepository.h"
 #include "../services/LockerService.h"
 #include "../network/TcpServer.h"
+#include "../services/DeviceSync.h"
 
 #include <QButtonGroup>
 #include <QDateTime>
@@ -30,7 +31,8 @@ MainWindow::MainWindow(const QString &databaseFile, QWidget *parent)
       repository(std::make_unique<LockerRepository>(*database)),
       service(new LockerService(this)),
       selection(new CabinetSelection(service, this)),
-      tcpServer(new TcpServer(this))
+      tcpServer(new TcpServer(this)),
+      sync(new DeviceSync(tcpServer, service, this))
 {
     ui->setupUi(this);
     setupDatabase(databaseFile);
@@ -81,6 +83,7 @@ void MainWindow::setupDatabase(const QString &filePath)
     ui->mastheadLayout->insertWidget(ui->mastheadLayout->count() - 1, indicator);
 
     if (!ready) {
+        service->setAllocationHolds(std::nullopt);
         auto *message = new QLabel(tr("数据库初始化失败：%1").arg(error), ui->workspace);
         message->setObjectName(QStringLiteral("databaseError"));
         message->setTextFormat(Qt::PlainText);
@@ -94,22 +97,41 @@ void MainWindow::setupDatabase(const QString &filePath)
     notice->setObjectName(QStringLiteral("databaseNotice"));
     notice->setTextFormat(Qt::PlainText);
     notice->setWordWrap(true);
-    const QString recoveryText = pending > 0
-        ? tr("待核对操作：%1 条。涉及的格口继续保留。").arg(pending) : QString();
-    notice->setText(recoveryText);
-    notice->setVisible(!recoveryText.isEmpty());
     ui->workspaceLayout->insertWidget(0, notice);
-    connect(service, &LockerService::cabinetChanged, this, [this, notice, recoveryText](int index) {
-        const auto *cabinet = service->cabinetAt(index);
-        if (cabinet && cabinet->connection == ConnectionState::Online && cabinet->snapshotSynchronized) {
-            const QString message = repository->saveCabinetCache(*cabinet)
-                ? recoveryText : tr("柜机历史缓存写入失败：%1").arg(repository->errorText());
-            notice->setText(message);
-            notice->setVisible(!message.isEmpty());
+    const auto refreshNotice = [this, notice, pending](QString errorText) {
+        QSet<QString> held;
+        int parcels = 0;
+        if (repository->readAllocationHolds(held)) {
+            service->setAllocationHolds(held);
+        } else {
+            service->setAllocationHolds(std::nullopt);
+            if (errorText.isEmpty())
+                errorText = repository->errorText();
         }
+        if (!repository->countParcelsForReview(parcels) && errorText.isEmpty())
+            errorText = repository->errorText();
+
+        QStringList messages;
+        if (!errorText.isEmpty())
+            messages.append(errorText);
+        if (pending > 0)
+            messages.append(tr("待核对操作：%1 条。涉及的格口继续保留。").arg(pending));
+        if (parcels > 0)
+            messages.append(tr("待核对包裹：%1 件。涉及的格口不计入可用数。").arg(parcels));
+        notice->setText(messages.join(' '));
+        notice->setVisible(!messages.isEmpty());
+    };
+    refreshNotice({});
+    connect(sync, &DeviceSync::reportApplied, this, [this, refreshNotice](int index, const QStringList &empty) {
+        const auto *cabinet = service->cabinetAt(index);
+        QString errorText;
+        if (!repository->reconcileEmptyStoredParcels(cabinet->id, empty, cabinet->receivedAt))
+            errorText = tr("包裹核对记录写入失败：%1").arg(repository->errorText());
+        if (!repository->saveCabinetCache(*cabinet) && errorText.isEmpty())
+            errorText = tr("柜机历史缓存写入失败：%1").arg(repository->errorText());
+        refreshNotice(errorText);
     });
 }
-
 void MainWindow::setupNavigation()
 {
     auto *cabinetPage = new CabinetPage(selection, service, database->isReady() ? repository.get() : nullptr, ui->pages);

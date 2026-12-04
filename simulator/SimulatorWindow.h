@@ -5,6 +5,7 @@
 #include <QMainWindow>
 
 class CabinetSession;
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -42,6 +43,8 @@ private:
     QPushButton *disconnectAll = nullptr;
     QPushButton *apply = nullptr;
     QPushButton *reset = nullptr;
+    QCheckBox *testMode = nullptr;
+    QCheckBox *pauseHeartbeat = nullptr;
     QComboBox *door = nullptr;
     QComboBox *occupancy = nullptr;
     QComboBox *health = nullptr;

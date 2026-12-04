@@ -12,6 +12,7 @@ class DatabaseManager;
 class LockerRepository;
 class QLockFile;
 class TcpServer;
+class DeviceSync;
 
 namespace Ui {
 class MainWindow;
@@ -37,6 +38,7 @@ private:
     LockerService *service;
     CabinetSelection *selection;
     TcpServer *tcpServer;
+    DeviceSync *sync;
     QLabel *clockLabel = nullptr;
 };
 

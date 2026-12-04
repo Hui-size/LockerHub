@@ -109,14 +109,29 @@ int LockerService::findLocker(const Cabinet &cabinet, const QString &id)
 
 std::optional<int> LockerService::availableCount(const Cabinet &cabinet) const
 {
-    if (cabinet.connection != ConnectionState::Online || !cabinet.snapshotSynchronized) {
+    if (cabinet.connection != ConnectionState::Online || !cabinet.snapshotSynchronized || !allocationHolds)
         return std::nullopt;
-    }
-    // 本阶段尚未接入业务记录，正式分配时由业务层传入活跃包裹和操作。
+
     return static_cast<int>(std::count_if(cabinet.lockers.cbegin(), cabinet.lockers.cend(),
-        [&cabinet](const Locker &locker) { return canAllocate(cabinet, locker, {}, {}); }));
+        [this, &cabinet](const Locker &locker) {
+            return !allocationHolds->contains(locker.id) && canAllocate(cabinet, locker, {}, {});
+        }));
 }
 
+void LockerService::setAllocationHolds(const std::optional<QSet<QString>> &held)
+{
+    if (held == allocationHolds)
+        return;
+
+    QList<std::optional<int>> previousCounts;
+    for (const auto &cabinet : inventory)
+        previousCounts.append(availableCount(cabinet));
+    allocationHolds = held;
+    for (int index = 0; index < inventory.size(); ++index) {
+        if (previousCounts.at(index) != availableCount(inventory.at(index)))
+            emit cabinetChanged(index);
+    }
+}
 bool LockerService::applySnapshot(const QString &cabinetId, const QList<LockerUpdate> &updates,
                                   const QDateTime &receivedAt)
 {
