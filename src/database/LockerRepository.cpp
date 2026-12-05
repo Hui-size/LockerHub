@@ -319,6 +319,30 @@ bool LockerRepository::readAudit(QList<AuditRecord> &out)
     return true;
 }
 
+bool LockerRepository::readOperationalRecords(bool audit, QList<OperationalRecord> &out)
+{
+    QList<OperationalRecord> rows;
+    const auto sql = audit
+        ? QStringLiteral("SELECT a.created_at,o.parcel_id,a.cabinet_id,a.locker_id,"
+                          "CASE WHEN o.kind='MAINTENANCE' AND a.action='open_door' THEN 'MAINTENANCE_OPEN' "
+                          "WHEN o.kind='MAINTENANCE' AND a.action='close_door' THEN 'MAINTENANCE_CLOSE' "
+                          "ELSE a.action END,a.result,"
+                          "a.detail,a.operation_id,NULL,NULL FROM operation_logs a "
+                          "LEFT JOIN operations o ON o.id=a.operation_id ORDER BY a.created_at DESC,a.id DESC")
+        : QStringLiteral("SELECT p.created_at,p.id,l.cabinet_id,p.locker_id,NULL,p.status,"
+                          "NULL,NULL,p.deposited_at,p.picked_at FROM parcels p "
+                          "JOIN lockers l ON l.id=p.locker_id ORDER BY p.created_at DESC,p.id");
+    if (!queryRows(sql, {}, [&](const QSqlQuery &row) {
+        rows.append({readTime(row.value(0)), row.value(1).toString(), row.value(2).toString(),
+                     row.value(3).toString(), row.value(4).toString(), row.value(5).toString(),
+                     row.value(6).toString(), row.value(7).toString(), readTime(row.value(8)), readTime(row.value(9))});
+    })) {
+        return false;
+    }
+    out = std::move(rows);
+    return true;
+}
+
 bool LockerRepository::saveAlarm(const AlarmRecord &record)
 {
     if (record.id.trimmed().isEmpty() || !record.firstAt.isValid() || !record.lastAt.isValid() ||

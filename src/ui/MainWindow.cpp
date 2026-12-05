@@ -5,6 +5,7 @@
 #include "PlaceholderPage.h"
 #include "ParcelPage.h"
 #include "ParcelReviewDialog.h"
+#include "OperationsPage.h"
 #include "ui_MainWindow.h"
 #include "../database/DatabaseManager.h"
 #include "../database/LockerRepository.h"
@@ -182,6 +183,11 @@ void MainWindow::setupNavigation()
     auto *cabinetPage = new CabinetPage(selection, service, database->isReady() ? repository.get() : nullptr, commands, ui->pages);
     auto *campusPage = new CampusPage(selection, service, ui->pages);
     auto *parcelPage = new ParcelPage(parcels, ui->pages);
+    auto *records = new OperationsPage(database->isReady() ? repository.get() : nullptr, service->cabinets(), ui->pages);
+    connect(commands, &CommandTracker::changed, records, [records] {
+        if (records->isVisible())
+            records->reload();
+    });
     struct PageDefinition {
         const char *id;
         QString title;
@@ -193,7 +199,7 @@ void MainWindow::setupNavigation()
         {"cabinet", tr("柜机控制"), {}, cabinetPage},
         {"campus", tr("校园分布"), {}, campusPage},
         {"parcels", tr("存取件"), {}, parcelPage},
-        {"records", tr("运营记录"), tr("查询包裹记录与柜机操作记录。")},
+        {"records", tr("运营记录"), {}, records},
         {"alerts", tr("异常事件"), tr("查看告警进展，并定位相关柜机或格口。")},
         {"traffic", tr("通信调试"), {}, createConnectionPage()},
     };

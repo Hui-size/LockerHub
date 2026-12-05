@@ -19,6 +19,7 @@ SOURCES += \
     src/ui/PlaceholderPage.cpp \
     src/ui/ParcelPage.cpp \
     src/ui/ParcelReviewDialog.cpp \
+    src/ui/OperationsPage.cpp \
     src/ui/CabinetPage.cpp \
     src/ui/CabinetSelection.cpp \
     src/ui/CampusPage.cpp \
@@ -42,6 +43,7 @@ HEADERS += \
     src/ui/PlaceholderPage.h \
     src/ui/ParcelPage.h \
     src/ui/ParcelReviewDialog.h \
+    src/ui/OperationsPage.h \
     src/ui/CabinetPage.h \
     src/ui/CabinetSelection.h \
     src/ui/CampusPage.h \
