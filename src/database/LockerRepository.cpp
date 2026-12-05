@@ -785,15 +785,18 @@ bool LockerRepository::completeDeposit(const LockerCommand &command, const QDate
 }
 
 bool LockerRepository::reconcileEmptyStoredParcels(const QString &cabinetId,
-                                                   const QStringList &emptyLockers, const QDateTime &now)
+                                                   const QStringList &emptyLockers, const QDateTime &now,
+                                                   QStringList &conflicts)
 {
+    conflicts.clear();
     if (emptyLockers.isEmpty())
         return true;
     if (!now.isValid())
         return fail(tr("包裹核对时间无效"));
 
     // 空传感器可能是正常存取件阶段，只核对已经完成入柜的包裹。
-    return transaction([&] {
+    QStringList found;
+    const bool saved = transaction([&] {
         for (const auto &lockerId : emptyLockers) {
             QString parcelId;
             if (!queryRows("SELECT p.id FROM parcels p JOIN lockers l ON l.id=p.locker_id "
@@ -810,9 +813,14 @@ bool LockerRepository::reconcileEmptyStoredParcels(const QString &cabinetId,
                                now, tr("已入柜包裹对应的传感器上报空闲")}))) {
                 return false;
             }
+            if (!parcelId.isEmpty())
+                found.append(lockerId);
         }
         return true;
     });
+    if (saved)
+        conflicts = std::move(found);
+    return saved;
 }
 
 bool LockerRepository::countPendingReview(int &count)

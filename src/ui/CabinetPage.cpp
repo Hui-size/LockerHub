@@ -218,6 +218,18 @@ QWidget *CabinetPage::createDetails(QWidget *parent)
     return content;
 }
 
+void CabinetPage::locateLocker(const QString &id)
+{
+    if (const auto *cabinet = selection->current()) {
+        for (int index = 0; index < cabinet->lockers.size(); ++index) {
+            if (cabinet->lockers.at(index).id == id) {
+                view->selectDoor(index);
+                return;
+            }
+        }
+    }
+}
+
 void CabinetPage::showDetails(int number)
 {
     const auto *cabinet = selection->current();

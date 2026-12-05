@@ -213,6 +213,8 @@ void CabinetView::setKeyboardIndex(int index)
 
 void CabinetView::selectDoor(int index)
 {
+    if (index < 0 || index >= static_cast<int>(doors.size()))
+        return;
     setKeyboardIndex(index);
     if (selectedIndex == index) {
         return;

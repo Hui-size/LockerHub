@@ -13,6 +13,7 @@ SOURCES += \
     src/services/DeviceSync.cpp \
     src/services/CommandTracker.cpp \
     src/services/DoorMonitor.cpp \
+    src/services/AlarmService.cpp \
     src/services/ParcelService.cpp \
     src/network/TcpServer.cpp \
     src/ui/MainWindow.cpp \
@@ -20,6 +21,7 @@ SOURCES += \
     src/ui/ParcelPage.cpp \
     src/ui/ParcelReviewDialog.cpp \
     src/ui/OperationsPage.cpp \
+    src/ui/AlarmPage.cpp \
     src/ui/CabinetPage.cpp \
     src/ui/CabinetSelection.cpp \
     src/ui/CampusPage.cpp \
@@ -37,6 +39,7 @@ HEADERS += \
     src/services/DeviceSync.h \
     src/services/CommandTracker.h \
     src/services/DoorMonitor.h \
+    src/services/AlarmService.h \
     src/services/ParcelService.h \
     src/network/TcpServer.h \
     src/ui/MainWindow.h \
@@ -44,6 +47,7 @@ HEADERS += \
     src/ui/ParcelPage.h \
     src/ui/ParcelReviewDialog.h \
     src/ui/OperationsPage.h \
+    src/ui/AlarmPage.h \
     src/ui/CabinetPage.h \
     src/ui/CabinetSelection.h \
     src/ui/CampusPage.h \

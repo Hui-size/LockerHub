@@ -21,6 +21,8 @@ public:
 signals:
     void reportApplied(int cabinetIndex, const QStringList &reportedEmptyLockers);
     void lockerReportApplied(const LockerProtocol::Message &message);
+    void snapshotRejected(const QString &cabinetId);
+    void snapshotApplied(const QString &cabinetId);
 
 private:
     struct Snapshot {

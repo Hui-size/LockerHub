@@ -115,7 +115,9 @@ void DeviceSync::receive(const Message &message)
     if (message.type == Type::Snapshot) {
         const auto updates = readSnapshot(*cabinet, message.payload.value("lockers").toArray());
         if (!updates) {
+            it->pending.reset();
             qWarning() << "Snapshot conflicts with cabinet inventory" << message.deviceId;
+            emit snapshotRejected(message.deviceId);
             return;
         }
 
@@ -141,6 +143,7 @@ void DeviceSync::applySnapshot(int index, const Snapshot &snapshot)
     const auto id = service->cabinetAt(index)->id;
     if (!service->applySnapshot(id, snapshot.updates, snapshot.receivedAt))
         return;
+    emit snapshotApplied(id);
 
     QStringList empty;
     for (const auto &update : snapshot.updates) {

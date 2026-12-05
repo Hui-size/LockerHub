@@ -40,7 +40,8 @@ CommandTracker::CommandTracker(TcpServer *server, DeviceSync *sync, LockerServic
             const auto reason = it->settling ? tr("写入失败，柜门结果待核对")
                 : it->phase == OperationState::Sent ? tr("ACK 超时，柜门结果待核对")
                                                   : tr("状态确认超时，柜门结果待核对");
-            finish(lockerId, OperationState::Uncertain, reason);
+            finish(lockerId, OperationState::Uncertain, reason, false,
+                   it->settling ? QString{} : QStringLiteral("command_timeout"));
         }
     });
     timer.start();
@@ -138,14 +139,16 @@ void CommandTracker::receiveAck(const Message &message)
         it->command.action != message.payload.value("action").toString())
         return;
     if (it->deadline.hasExpired()) {
-        finish(lockerId, OperationState::Uncertain, tr("ACK 超时，柜门结果待核对"));
+        finish(lockerId, OperationState::Uncertain, tr("ACK 超时，柜门结果待核对"), false,
+               QStringLiteral("command_timeout"));
         return;
     }
 
     if (!message.payload.value("ok").toBool()) {
         const auto code = message.payload.value("error_code").toString().left(80);
         finish(lockerId, it->doorConfirmed ? OperationState::Uncertain : OperationState::Failed,
-               it->doorConfirmed ? tr("拒绝应答与设备状态矛盾，待核对") : tr("设备拒绝命令：%1").arg(code), true);
+               it->doorConfirmed ? tr("拒绝应答与设备状态矛盾，待核对") : tr("设备拒绝命令：%1").arg(code), true,
+               it->doorConfirmed ? QStringLiteral("state_conflict") : QString{});
         return;
     }
 
@@ -174,6 +177,7 @@ void CommandTracker::observeDoor(const Message &message)
                                            uuidText(message.sessionId), QStringLiteral("clear_locker")}, confirmed)
             && confirmed) {
             refreshHolds();
+            emit reviewSynchronized(message.deviceId, lockerId);
             emit changed();
         }
     }
@@ -218,7 +222,7 @@ void CommandTracker::observeParcelClose(const LockerCommand &pendingCommand, con
             reason = tr("关门时包裹仍在，取件待核对");
         if (related && healthy && !pickup && occupancy == "EMPTY")
             reason = tr("空门已关闭，存件待核对");
-        finish(command.lockerId, OperationState::Uncertain, reason);
+        finish(command.lockerId, OperationState::Uncertain, reason, false, QStringLiteral("state_conflict"));
         return;
     }
 
@@ -249,12 +253,14 @@ void CommandTracker::confirmDoor(const QString &lockerId, CommandPurpose purpose
 }
 
 void CommandTracker::finish(const QString &lockerId, OperationState result,
-                            const QString &text, bool receivedAck)
+                            const QString &text, bool receivedAck, const QString &alarmCode)
 {
     auto it = pending.find(lockerId);
     if (it == pending.end())
         return;
     const auto command = it->command;
+    if (!alarmCode.isEmpty())
+        emit anomalyRaised(command.cabinetId, lockerId, alarmCode, text);
     it->ackReceived = it->ackReceived || receivedAck;
     if (!repository->setCommandPhase(it->command, it->phase, result, QDateTime::currentDateTimeUtc(),
                                          {}, result == OperationState::Succeeded || result == OperationState::WaitClose

@@ -17,6 +17,7 @@ public:
     void setCabinet(const Cabinet &cabinet);
     void updateLocker(const Cabinet &cabinet, int row);
     void updateConnection(const Cabinet &cabinet);
+    void selectDoor(int index);
 
 signals:
     void doorSelected(int number);
@@ -32,7 +33,6 @@ protected:
 
 private:
     void fitCabinet();
-    void selectDoor(int index);
     void setKeyboardIndex(int index);
 
     std::array<DoorItem *, 12> doors{};

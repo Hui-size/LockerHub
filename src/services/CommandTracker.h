@@ -29,6 +29,8 @@ public:
 signals:
     void changed();
     void depositCompleted(const QString &parcelId, const QString &lockerId, const QString &code);
+    void anomalyRaised(const QString &cabinet, const QString &locker, const QString &code, const QString &reason);
+    void reviewSynchronized(const QString &cabinet, const QString &locker);
 
 private:
     struct Pending {
@@ -46,7 +48,8 @@ private:
     void receiveAck(const LockerProtocol::Message &message);
     void observeDoor(const LockerProtocol::Message &message);
     void observeParcelClose(const LockerCommand &command, const QJsonObject &state);
-    void finish(const QString &lockerId, OperationState result, const QString &text, bool receivedAck = false);
+    void finish(const QString &lockerId, OperationState result, const QString &text, bool receivedAck = false,
+                const QString &alarmCode = {});
     void refreshHolds();
     void sendPendingReviewClears();
     void publish(const LockerCommand &command, const QString &text);

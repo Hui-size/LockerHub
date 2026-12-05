@@ -6,6 +6,7 @@
 #include "ParcelPage.h"
 #include "ParcelReviewDialog.h"
 #include "OperationsPage.h"
+#include "AlarmPage.h"
 #include "ui_MainWindow.h"
 #include "../database/DatabaseManager.h"
 #include "../database/LockerRepository.h"
@@ -13,6 +14,7 @@
 #include "../network/TcpServer.h"
 #include "../services/DeviceSync.h"
 #include "../services/DoorMonitor.h"
+#include "../services/AlarmService.h"
 #include "../services/CommandTracker.h"
 #include "../services/ParcelService.h"
 
@@ -44,18 +46,36 @@ MainWindow::MainWindow(const QString &databaseFile, QWidget *parent)
 {
     ui->setupUi(this);
     setupDatabase(databaseFile);
-    auto *doors = new DoorMonitor(tcpServer, service, database->isReady() ? repository.get() : nullptr, this);
+    alarms = new AlarmService(service, database->isReady() ? repository.get() : nullptr, this);
+    new DoorMonitor(tcpServer, service, alarms, this);
+    connect(commands, &CommandTracker::anomalyRaised, alarms, &AlarmService::raise);
+    connect(commands, &CommandTracker::reviewSynchronized, alarms, [this](const QString &cabinet, const QString &locker) {
+        alarms->resolve(cabinet, locker, QStringLiteral("state_conflict"));
+    });
+    connect(sync, &DeviceSync::snapshotRejected, alarms, [this](const QString &cabinet) {
+        alarms->raise(cabinet, {}, QStringLiteral("state_conflict"), tr("全量快照与柜机配置不一致"));
+    });
+    connect(sync, &DeviceSync::snapshotApplied, alarms, [this](const QString &cabinet) {
+        alarms->resolve(cabinet, {}, QStringLiteral("state_conflict"));
+    });
+    connect(sync, &DeviceSync::lockerReportApplied, alarms, [this](const LockerProtocol::Message &message) {
+        if (message.payload.value("door").toString() == "CLOSED" &&
+            message.payload.value("health").toString() == "NORMAL") {
+            alarms->resolve(message.deviceId, message.payload.value("locker_id").toString(),
+                            QStringLiteral("command_timeout"));
+        }
+    });
     auto *doorNotice = new QLabel(ui->workspace);
     doorNotice->setObjectName(QStringLiteral("doorAlarmNotice"));
     doorNotice->setTextFormat(Qt::PlainText);
     doorNotice->setWordWrap(true);
     ui->workspaceLayout->insertWidget(0, doorNotice);
-    const auto updateDoorNotice = [doors, doorNotice] {
-        const auto text = doors->notice();
-        doorNotice->setText(text);
-        doorNotice->setVisible(!text.isEmpty());
+    const auto updateDoorNotice = [this, doorNotice] {
+        const auto ids = alarms->openLockers(QStringLiteral("door_close_timeout"));
+        doorNotice->setText(ids.isEmpty() ? QString{} : tr("柜门关闭超时：%1").arg(ids.join(QStringLiteral("、"))));
+        doorNotice->setVisible(!ids.isEmpty());
     };
-    connect(doors, &DoorMonitor::changed, doorNotice, updateDoorNotice);
+    connect(alarms, &AlarmService::changed, doorNotice, updateDoorNotice);
     updateDoorNotice();
     setupNavigation();
     setupStatusBar();
@@ -63,6 +83,7 @@ MainWindow::MainWindow(const QString &databaseFile, QWidget *parent)
 
 MainWindow::~MainWindow()
 {
+    disconnect(service, nullptr, alarms, nullptr);
     tcpServer->stop();
 }
 
@@ -171,8 +192,11 @@ void MainWindow::setupDatabase(const QString &filePath)
     connect(sync, &DeviceSync::reportApplied, this, [this, refreshNotice](int index, const QStringList &empty) {
         const auto *cabinet = service->cabinetAt(index);
         QString errorText;
-        if (!repository->reconcileEmptyStoredParcels(cabinet->id, empty, cabinet->receivedAt))
+        QStringList conflicts;
+        if (!repository->reconcileEmptyStoredParcels(cabinet->id, empty, cabinet->receivedAt, conflicts))
             errorText = tr("包裹核对记录写入失败：%1").arg(repository->errorText());
+        for (const auto &locker : conflicts)
+            alarms->raise(cabinet->id, locker, QStringLiteral("state_conflict"), tr("在柜包裹的格口上报空闲"));
         if (!repository->saveCabinetCache(*cabinet) && errorText.isEmpty())
             errorText = tr("柜机历史缓存写入失败：%1").arg(repository->errorText());
         refreshNotice(errorText, true);
@@ -184,6 +208,18 @@ void MainWindow::setupNavigation()
     auto *campusPage = new CampusPage(selection, service, ui->pages);
     auto *parcelPage = new ParcelPage(parcels, ui->pages);
     auto *records = new OperationsPage(database->isReady() ? repository.get() : nullptr, service->cabinets(), ui->pages);
+    auto *alarmPage = new AlarmPage(alarms, service->cabinets(), ui->pages);
+    connect(alarmPage, &AlarmPage::locateRequested, this, [this, cabinetPage](const QString &id, const QString &locker) {
+        const auto &cabinets = selection->cabinets();
+        for (int index = 0; index < cabinets.size(); ++index) {
+            if (cabinets.at(index).id == id) {
+                selection->select(index);
+                ui->pages->setCurrentWidget(cabinetPage);
+                cabinetPage->locateLocker(locker);
+                return;
+            }
+        }
+    });
     connect(commands, &CommandTracker::changed, records, [records] {
         if (records->isVisible())
             records->reload();
@@ -200,7 +236,7 @@ void MainWindow::setupNavigation()
         {"campus", tr("校园分布"), {}, campusPage},
         {"parcels", tr("存取件"), {}, parcelPage},
         {"records", tr("运营记录"), {}, records},
-        {"alerts", tr("异常事件"), tr("查看告警进展，并定位相关柜机或格口。")},
+        {"alerts", tr("异常事件"), {}, alarmPage},
         {"traffic", tr("通信调试"), {}, createConnectionPage()},
     };
 

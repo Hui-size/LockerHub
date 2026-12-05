@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../database/LockerRepository.h"
 #include "DoorTiming.h"
 
 #include <QDeadlineTimer>
@@ -10,35 +9,28 @@
 
 class LockerService;
 class TcpServer;
+class AlarmService;
 
 class DoorMonitor final : public QObject
 {
     Q_OBJECT
 
 public:
-    DoorMonitor(TcpServer *server, LockerService *service, LockerRepository *repository,
+    DoorMonitor(TcpServer *server, LockerService *service, AlarmService *alarms,
                 QObject *parent = nullptr,
                 int monitorMs = DoorTiming::AutoCloseMs + DoorTiming::ReportGraceMs);
-    QString notice() const;
-
-signals:
-    void changed();
-
 private:
     void updateCabinet(int index);
-    void raise(const QString &cabinetId, const QString &lockerId, const QString &reason);
-    void resolve(const QString &lockerId);
 
     struct Watch {
         QString cabinetId;
         QDeadlineTimer deadline;
+        bool reported = false;
     };
 
     LockerService *service;
-    LockerRepository *repository;
+    AlarmService *alarms;
     const int monitorMs;
     QTimer timer;
     QHash<QString, Watch> watches;
-    QHash<QString, AlarmRecord> alarms;
-    QString storageError;
 };

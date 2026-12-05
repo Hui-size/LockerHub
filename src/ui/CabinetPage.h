@@ -22,6 +22,7 @@ class CabinetPage : public QWidget
 public:
     explicit CabinetPage(CabinetSelection *selection, LockerService *service,
                          LockerRepository *repository, CommandTracker *commands, QWidget *parent = nullptr);
+    void locateLocker(const QString &id);
 
 signals:
     void depositRequested();

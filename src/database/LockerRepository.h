@@ -163,7 +163,7 @@ public:
     bool confirmReviewClear(const LockerCommand &command, bool &confirmed);
     bool readAllocationHolds(QSet<QString> &out);
     bool reconcileEmptyStoredParcels(const QString &cabinetId, const QStringList &emptyLockers,
-                                     const QDateTime &now);
+                                     const QDateTime &now, QStringList &conflicts);
 
 private:
     bool queryRows(const QString &sql, const QVariantList &values,
