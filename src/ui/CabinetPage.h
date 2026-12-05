@@ -25,6 +25,7 @@ public:
 
 signals:
     void depositRequested();
+    void pickupRequested();
 
 private:
     QWidget *createDetails(QWidget *parent);

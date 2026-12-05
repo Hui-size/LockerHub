@@ -58,7 +58,8 @@ bool CommandTracker::canSend(const QString &cabinetId, const QString &lockerId, 
         for (const auto &locker : cabinet.lockers) {
             if (locker.id == lockerId)
                 return locker.state.health == LockerHealth::Normal && locker.state.door != DoorState::Unknown
-                    && locker.state.door != target;
+                    && locker.state.door != target
+                    && (target != DoorState::Open || locker.state.occupancy == OccupancyState::Empty);
         }
     }
     return false;
@@ -82,17 +83,18 @@ bool CommandTracker::requestDoor(const QString &cabinetId, const QString &locker
     return queueDoor(command, target);
 }
 
-bool CommandTracker::requestDeposit(const QString &cabinetId, const QString &lockerId, const QUuid &request)
+bool CommandTracker::requestParcelDoor(const QString &cabinetId, const QString &lockerId, const QUuid &request,
+                                       CommandPurpose purpose)
 {
     const auto session = server->deviceSession(cabinetId);
     const LockerCommand command{uuidText(request), cabinetId, lockerId, uuidText(session),
-                                QStringLiteral("open_door"), CommandPurpose::Deposit};
+                                QStringLiteral("open_door"), purpose};
     const auto now = QDateTime::currentDateTimeUtc();
     if (session.isNull() || pending.contains(lockerId) ||
-        !repository->beginDepositCommand(command, now, now.addMSecs(ackTimeoutMs))) {
+        !repository->beginParcelCommand(command, now, now.addMSecs(ackTimeoutMs))) {
         const auto reason = session.isNull() ? tr("柜机连接已断开")
             : pending.contains(lockerId) ? tr("格口已有命令等待处理")
-                                       : tr("无法登记存件命令：%1").arg(repository->errorText());
+                                       : tr("无法登记业务开门命令：%1").arg(repository->errorText());
         const bool released = repository->releaseUnsentReservation(command.id, reason, now);
         refreshHolds();
         publish(command, released ? tr("%1，已撤销预留").arg(reason)
@@ -107,7 +109,8 @@ bool CommandTracker::queueDoor(const LockerCommand &command, DoorState target)
     pending.insert(command.lockerId, {command, target, OperationState::Sent,
                                      QDeadlineTimer(ackTimeoutMs, Qt::PreciseTimer), false, false, false});
     refreshHolds();
-    const auto purpose = command.purpose == CommandPurpose::Deposit ? "deposit" : "maintenance";
+    const auto purpose = command.purpose == CommandPurpose::Deposit ? "deposit"
+        : command.purpose == CommandPurpose::Pickup ? "pickup" : "maintenance";
     const QJsonObject payload{{"action", command.action}, {"locker_id", command.lockerId},
                               {"purpose", purpose}, {"params", QJsonObject{}}};
     if (!server->sendCommand(command.cabinetId, QUuid(command.sessionId), QUuid(command.id), payload)) {
@@ -164,12 +167,12 @@ void CommandTracker::observeDoor(const Message &message)
     if (it == pending.end() || it->settling || it->deadline.hasExpired() ||
         it->command.cabinetId != message.deviceId || it->command.sessionId != uuidText(message.sessionId))
         return;
-    if (it->command.purpose == CommandPurpose::Deposit && message.payload.value("health").toString() == "FAULT") {
-        finish(lockerId, OperationState::Uncertain, tr("格口上报故障，存件结果待核对"));
+    if (it->command.purpose != CommandPurpose::Maintenance && message.payload.value("health").toString() == "FAULT") {
+        finish(lockerId, OperationState::Uncertain, tr("格口上报故障，业务结果待核对"));
         return;
     }
     if (it->phase == OperationState::WaitClose) {
-        observeDepositClose(it->command, message.payload);
+        observeParcelClose(it->command, message.payload);
         return;
     }
 
@@ -181,42 +184,54 @@ void CommandTracker::observeDoor(const Message &message)
         confirmDoor(lockerId, it->command.purpose);
 }
 
-void CommandTracker::observeDepositClose(const LockerCommand &pendingCommand, const QJsonObject &state)
+void CommandTracker::observeParcelClose(const LockerCommand &pendingCommand, const QJsonObject &state)
 {
     const LockerCommand command = pendingCommand;
     const bool related = QUuid(state.value("active_request_id").toString()) == QUuid(command.id);
+    const bool pickup = command.purpose == CommandPurpose::Pickup;
     const auto occupancy = state.value("occupancy").toString();
+    const bool expected = occupancy == (pickup ? "EMPTY" : "OCCUPIED");
+    const bool healthy = state.value("health").toString() == "NORMAL";
     if (state.value("door").toString() != "CLOSED") {
-        if (related && occupancy == "OCCUPIED" && state.value("health").toString() == "NORMAL")
-            publish(command, tr("已模拟放入，等待关闭柜门"));
+        if (related && expected && healthy)
+            publish(command, pickup ? tr("已模拟取出，等待关闭柜门") : tr("已模拟放入，等待关闭柜门"));
         return;
     }
 
-    if (!related || occupancy != "OCCUPIED" || state.value("health").toString() != "NORMAL") {
-        const auto reason = related && occupancy == "EMPTY" ? tr("空门已关闭，存件待核对")
-                                                            : tr("关门状态与存件操作不一致，待核对");
+    if (!related || !expected || !healthy) {
+        QString reason = tr("关门状态与业务操作不一致，待核对");
+        if (related && healthy && pickup && occupancy == "OCCUPIED")
+            reason = tr("关门时包裹仍在，取件待核对");
+        if (related && healthy && !pickup && occupancy == "EMPTY")
+            reason = tr("空门已关闭，存件待核对");
         finish(command.lockerId, OperationState::Uncertain, reason);
         return;
     }
 
     DepositReceipt receipt;
-    if (!repository->completeDeposit(command, QDateTime::currentDateTimeUtc(), receipt)) {
-        finish(command.lockerId, OperationState::Uncertain, tr("存件写入失败，等待核对"));
+    const auto now = QDateTime::currentDateTimeUtc();
+    const bool saved = pickup ? repository->completePickup(command, now)
+                              : repository->completeDeposit(command, now, receipt);
+    if (!saved) {
+        finish(command.lockerId, OperationState::Uncertain,
+               pickup ? tr("取件写入失败，等待核对") : tr("存件写入失败，等待核对"));
         return;
     }
 
     pending.remove(command.lockerId);
     refreshHolds();
-    publish(command, tr("存件成功"));
-    emit depositCompleted(receipt.parcelId, command.lockerId, receipt.code);
+    publish(command, pickup ? tr("取件成功") : tr("存件成功"));
+    if (!pickup)
+        emit depositCompleted(receipt.parcelId, command.lockerId, receipt.code);
 }
 
 void CommandTracker::confirmDoor(const QString &lockerId, CommandPurpose purpose)
 {
-    if (purpose == CommandPurpose::Deposit)
-        finish(lockerId, OperationState::WaitClose, tr("柜门已开启，存件待处理"));
-    else
+    if (purpose == CommandPurpose::Maintenance)
         finish(lockerId, OperationState::Succeeded, tr("柜门状态已确认"));
+    else
+        finish(lockerId, OperationState::WaitClose, purpose == CommandPurpose::Pickup
+            ? tr("柜门已开启，取件待处理") : tr("柜门已开启，存件待处理"));
 }
 
 void CommandTracker::finish(const QString &lockerId, OperationState result,

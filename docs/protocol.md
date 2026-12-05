@@ -76,3 +76,7 @@ ACK 默认等待 3 秒，成功 ACK 之后默认等待门状态 5 秒。任一�
 ## 存件办结状态
 
 模拟放入后上报 OPEN + OCCUPIED。用户在模拟器关闭柜门时上报 CLOSED 及当前占用。两种 state 均沿用存件开门的 active_request_id。主端只在等待关门阶段接受同一会话、格口及请求 UUID 的 CLOSED + OCCUPIED + NORMAL 作为办结证据。取件码仅由管理端在事务提交后展示。
+
+## 取件办结状态
+
+主端验证取件码并锁定包裹后，发送 purpose=pickup 的 open_door。模拟器仅对关闭、占用、健康的格口执行。取出后上报 OPEN + EMPTY，关闭后上报 CLOSED 及当前占用，两次 state 都沿用取件开门的 active_request_id。主端依据同一会话、格口、请求 UUID 的 CLOSED + EMPTY + NORMAL 办结。取件码的验证和失效由主端处理，报文只携带业务关联。

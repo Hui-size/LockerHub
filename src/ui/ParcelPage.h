@@ -6,6 +6,7 @@ class ParcelService;
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QTabWidget;
 
 class ParcelPage final : public QWidget
 {
@@ -14,9 +15,11 @@ class ParcelPage final : public QWidget
 public:
     explicit ParcelPage(ParcelService *service, QWidget *parent = nullptr);
     void beginForCabinet(const QString &cabinetId);
+    void beginPickup();
 
 private:
     void submit();
+    void submitPickup();
     void refreshResult();
 
     ParcelService *service;
@@ -27,4 +30,9 @@ private:
     QString currentLocker;
     QString currentOperation;
     QString currentParcel;
+    QTabWidget *tabs = nullptr;
+    QLineEdit *pickupCode = nullptr;
+    QLabel *pickupResult = nullptr;
+    QString pickupLocker;
+    QString pickupOperation;
 };

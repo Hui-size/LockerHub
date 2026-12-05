@@ -124,6 +124,7 @@ CabinetPage::CabinetPage(CabinetSelection *selection, LockerService *service,
     connect(commands, &CommandTracker::changed, this, &CabinetPage::refreshMaintenance);
     connect(view, &CabinetView::doorSelected, this, &CabinetPage::showDetails);
     connect(view, &CabinetView::depositRequested, this, &CabinetPage::depositRequested);
+    connect(view, &CabinetView::pickupRequested, this, &CabinetPage::pickupRequested);
     connect(chooser, &QComboBox::currentIndexChanged, selection, &CabinetSelection::select);
     connect(selection, &CabinetSelection::changed, this, &CabinetPage::updateCabinet);
     connect(service, &LockerService::lockerChanged, this, [this](int index, int row) {

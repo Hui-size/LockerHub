@@ -11,6 +11,7 @@ ParcelService::ParcelService(LockerService *lockers, LockerRepository *repositor
                              CommandTracker *commands, QObject *parent)
     : QObject(parent), lockers(lockers), repository(repository), commands(commands)
 {
+    pickupClock.start();
     connect(commands, &CommandTracker::changed, this, &ParcelService::statusChanged);
     connect(commands, &CommandTracker::depositCompleted, this, &ParcelService::depositCompleted);
 }
@@ -20,7 +21,7 @@ const QList<Cabinet> &ParcelService::cabinets() const
     return lockers->cabinets();
 }
 
-DepositResult ParcelService::startDeposit(const QString &number, LockerSize requiredSize, const QString &targetCabinet)
+ParcelRequestResult ParcelService::startDeposit(const QString &number, LockerSize requiredSize, const QString &targetCabinet)
 {
     const QString parcelId = number.trimmed();
     static const QRegularExpression format(QStringLiteral("\\A[\\p{L}\\p{N}][\\p{L}\\p{N}_.-]{0,47}\\z"));
@@ -99,11 +100,57 @@ DepositResult ParcelService::startDeposit(const QString &number, LockerSize requ
         return {{}, tr("格口预留失败：%1").arg(error)};
     }
 
-    commands->requestDeposit(cabinetId, lockerId, request);
+    commands->requestParcelDoor(cabinetId, lockerId, request, CommandPurpose::Deposit);
     return {lockerId, {}, request.toString(QUuid::WithoutBraces)};
 }
 
-QString ParcelService::depositStatus(const QString &lockerId, const QString &operationId) const
+ParcelRequestResult ParcelService::startPickup(const QString &input)
+{
+    constexpr qint64 WindowMs = 60000;
+    constexpr int MaxFailures = 5;
+    const auto elapsed = pickupClock.elapsed();
+    while (!failedPickups.isEmpty() && elapsed - failedPickups.first() >= WindowMs)
+        failedPickups.removeFirst();
+    if (failedPickups.size() >= MaxFailures) {
+        const auto wait = (WindowMs - (elapsed - failedPickups.first()) + 999) / 1000;
+        return {{}, tr("取件验证次数已达上限，请在 %1 秒后重试。").arg(wait)};
+    }
+
+    const auto code = input.trimmed();
+    static const QRegularExpression format(QStringLiteral("\\A[0-9]{6}\\z"));
+    std::optional<Parcel> parcel;
+    const auto now = QDateTime::currentDateTimeUtc();
+    if (format.match(code).hasMatch() && !repository->findPickup(code, now, parcel))
+        return {{}, tr("暂时无法核验取件码，请稍后重试。")};
+    if (!parcel) {
+        failedPickups.append(elapsed);
+        return {{}, tr("取件码无效、已过期或已使用。")};
+    }
+
+    for (const auto &cabinet : lockers->cabinets()) {
+        for (const auto &locker : cabinet.lockers) {
+            if (locker.id != parcel->lockerId)
+                continue;
+            if (cabinet.connection != ConnectionState::Online || !cabinet.snapshotSynchronized)
+                return {{}, tr("取件柜机离线或尚未同步。")};
+            if (locker.state.health != LockerHealth::Normal || locker.state.door != DoorState::Closed ||
+                locker.state.occupancy != OccupancyState::Occupied)
+                return {{}, tr("格口状态异常，暂不能取件。")};
+
+            const auto cabinetId = cabinet.id;
+            const auto lockerId = locker.id;
+            const auto request = QUuid::createUuid();
+            const auto operationId = request.toString(QUuid::WithoutBraces);
+            if (!repository->reservePickup(*parcel, cabinetId, code, operationId, QDateTime::currentDateTimeUtc()))
+                return {{}, tr("取件预约冲突或状态已变化，请重新核验。")};
+            commands->requestParcelDoor(cabinetId, lockerId, request, CommandPurpose::Pickup);
+            return {lockerId, {}, operationId};
+        }
+    }
+    return {{}, tr("取件格口不存在。")};
+}
+
+QString ParcelService::operationStatus(const QString &lockerId, const QString &operationId) const
 {
     return commands->status(lockerId, operationId);
 }

@@ -9,6 +9,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QTabWidget>
 #include <QVBoxLayout>
 
 ParcelPage::ParcelPage(ParcelService *service, QWidget *parent)
@@ -22,11 +23,19 @@ ParcelPage::ParcelPage(ParcelService *service, QWidget *parent)
     auto *layout = new QVBoxLayout(surface);
     layout->setContentsMargins(32, 32, 32, 32);
     layout->setSpacing(16);
-    auto *title = new QLabel(tr("存件"), surface);
+    auto *title = new QLabel(tr("存取件"), surface);
     title->setObjectName(QStringLiteral("pageTitle"));
     layout->addWidget(title);
 
-    auto *entry = new QWidget(surface);
+    tabs = new QTabWidget(surface);
+    tabs->setObjectName(QStringLiteral("parcelTabs"));
+    layout->addWidget(tabs, 1);
+
+    auto *depositTab = new QWidget(tabs);
+    tabs->addTab(depositTab, tr("存件"));
+    auto *depositLayout = new QVBoxLayout(depositTab);
+    depositLayout->setContentsMargins(16, 16, 16, 16);
+    auto *entry = new QWidget(depositTab);
     entry->setMaximumWidth(475);
     auto *form = new QFormLayout(entry);
     form->setContentsMargins(0, 0, 0, 0);
@@ -51,15 +60,44 @@ ParcelPage::ParcelPage(ParcelService *service, QWidget *parent)
     auto *start = new QPushButton(tr("分配格口并开门"), entry);
     start->setObjectName(QStringLiteral("depositSubmit"));
     form->addRow(QString{}, start);
-    layout->addWidget(entry);
-    result = new QLabel(surface);
+    depositLayout->addWidget(entry);
+    result = new QLabel(depositTab);
     result->setObjectName(QStringLiteral("depositResult"));
     result->setTextFormat(Qt::PlainText);
     result->setWordWrap(true);
     result->setMaximumWidth(475);
     result->setVisible(false);
-    layout->addWidget(result);
-    layout->addStretch();
+    depositLayout->addWidget(result);
+    depositLayout->addStretch();
+
+    auto *pickupTab = new QWidget(tabs);
+    tabs->addTab(pickupTab, tr("取件"));
+    auto *pickupLayout = new QVBoxLayout(pickupTab);
+    pickupLayout->setContentsMargins(16, 16, 16, 16);
+    auto *pickupForm = new QWidget(pickupTab);
+    pickupForm->setMaximumWidth(475);
+    auto *pickupFields = new QFormLayout(pickupForm);
+    pickupFields->setContentsMargins(0, 0, 0, 0);
+    pickupCode = new QLineEdit(pickupForm);
+    pickupCode->setObjectName(QStringLiteral("pickupCode"));
+    pickupCode->setEchoMode(QLineEdit::Password);
+    pickupCode->setInputMethodHints(Qt::ImhDigitsOnly);
+    pickupCode->setPlaceholderText(tr("请输入六位取件码"));
+    auto *pickupButton = new QPushButton(tr("验证并开门"), pickupForm);
+    pickupButton->setObjectName(QStringLiteral("pickupSubmit"));
+    pickupFields->addRow(tr("取件码"), pickupCode);
+    pickupFields->addRow(QString{}, pickupButton);
+    pickupLayout->addWidget(pickupForm);
+    pickupResult = new QLabel(pickupTab);
+    pickupResult->setObjectName(QStringLiteral("pickupResult"));
+    pickupResult->setTextFormat(Qt::PlainText);
+    pickupResult->setWordWrap(true);
+    pickupResult->setMaximumWidth(475);
+    pickupResult->hide();
+    pickupLayout->addWidget(pickupResult);
+    pickupLayout->addStretch();
+    connect(pickupButton, &QPushButton::clicked, this, &ParcelPage::submitPickup);
+    connect(pickupCode, &QLineEdit::returnPressed, this, &ParcelPage::submitPickup);
 
     connect(start, &QPushButton::clicked, this, &ParcelPage::submit);
     connect(number, &QLineEdit::returnPressed, this, &ParcelPage::submit);
@@ -80,6 +118,7 @@ ParcelPage::ParcelPage(ParcelService *service, QWidget *parent)
 
 void ParcelPage::beginForCabinet(const QString &cabinetId)
 {
+    tabs->setCurrentIndex(0);
     const int index = target->findData(cabinetId);
     target->setCurrentIndex(index < 0 ? 0 : index);
     number->setFocus(Qt::ShortcutFocusReason);
@@ -102,12 +141,36 @@ void ParcelPage::submit()
     }
 }
 
+void ParcelPage::beginPickup()
+{
+    tabs->setCurrentIndex(1);
+    pickupCode->setFocus(Qt::ShortcutFocusReason);
+}
+
+void ParcelPage::submitPickup()
+{
+    pickupLocker.clear();
+    const auto outcome = service->startPickup(pickupCode->text());
+    pickupCode->clear();
+    pickupLocker = outcome.lockerId;
+    pickupOperation = outcome.operationId;
+    pickupResult->show();
+    if (pickupLocker.isEmpty())
+        pickupResult->setText(outcome.error);
+    else
+        refreshResult();
+}
+
 void ParcelPage::refreshResult()
 {
-    if (currentLocker.isEmpty())
-        return;
-
-    const auto status = service->depositStatus(currentLocker, currentOperation);
-    if (!status.isEmpty())
-        result->setText(tr("包裹 %1 · 格口 %2\n%3").arg(currentParcel, currentLocker, status));
+    if (!currentLocker.isEmpty()) {
+        const auto status = service->operationStatus(currentLocker, currentOperation);
+        if (!status.isEmpty())
+            result->setText(tr("包裹 %1 · 格口 %2\n%3").arg(currentParcel, currentLocker, status));
+    }
+    if (!pickupLocker.isEmpty()) {
+        const auto status = service->operationStatus(pickupLocker, pickupOperation);
+        if (!status.isEmpty())
+            pickupResult->setText(tr("格口 %1\n%2").arg(pickupLocker, status));
+    }
 }

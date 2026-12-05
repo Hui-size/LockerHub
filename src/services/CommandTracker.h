@@ -20,7 +20,8 @@ public:
                    int ackTimeoutMs = 3000, int stateTimeoutMs = 5000);
     bool canSend(const QString &cabinetId, const QString &lockerId, DoorState target) const;
     bool requestDoor(const QString &cabinetId, const QString &lockerId, DoorState target);
-    bool requestDeposit(const QString &cabinetId, const QString &lockerId, const QUuid &requestId);
+    bool requestParcelDoor(const QString &cabinetId, const QString &lockerId, const QUuid &requestId,
+                           CommandPurpose purpose);
     QString status(const QString &lockerId, const QString &operationId = {}) const;
     int awaitingAck() const;
 
@@ -43,7 +44,7 @@ private:
     void confirmDoor(const QString &lockerId, CommandPurpose purpose);
     void receiveAck(const LockerProtocol::Message &message);
     void observeDoor(const LockerProtocol::Message &message);
-    void observeDepositClose(const LockerCommand &command, const QJsonObject &state);
+    void observeParcelClose(const LockerCommand &command, const QJsonObject &state);
     void finish(const QString &lockerId, OperationState result, const QString &text, bool receivedAck = false);
     void refreshHolds();
     void publish(const LockerCommand &command, const QString &text);

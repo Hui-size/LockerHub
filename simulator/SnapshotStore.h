@@ -11,7 +11,7 @@ struct SimCabinet {
     QJsonArray lockers;
 };
 
-enum class DepositAction { Put, Close };
+enum class ParcelAction { Put, Take, Close };
 
 class SnapshotStore
 {
@@ -25,9 +25,9 @@ public:
     bool update(int cabinet, int locker, const QString &door, const QString &occupancy,
                 const QString &health, QString &error);
     bool saveCommandDoor(int cabinet, int locker, const QString &door, const QString &requestId,
-                         bool deposit, QString &error);
-    bool canApplyDeposit(int cabinet, int locker, DepositAction action) const;
-    bool applyDeposit(int cabinet, int locker, DepositAction action, QString &error);
+                         const QString &purpose, QString &error);
+    bool canApplyParcelAction(int cabinet, int locker, ParcelAction action) const;
+    bool applyParcelAction(int cabinet, int locker, ParcelAction action, QString &error);
     bool reset(QString &error);
 
 private:

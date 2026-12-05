@@ -29,8 +29,8 @@ SimulatorWindow::SimulatorWindow(const QString &snapshotPath)
         device->setLockers(item.lockers);
         const int index = devices.size();
         device->setDoorWriter([this, index](int locker, const QString &doorValue,
-                                            const QString &request, bool deposit, QString &error) {
-            return store.saveCommandDoor(index, locker, doorValue, request, deposit, error);
+                                            const QString &request, const QString &purpose, QString &error) {
+            return store.saveCommandDoor(index, locker, doorValue, request, purpose, error);
         });
         connect(device, &CabinetSession::lockerChanged, this, [this, index] {
             if (cabinet->currentIndex() == index)
@@ -72,8 +72,9 @@ SimulatorWindow::SimulatorWindow(const QString &snapshotPath)
             devices.at(cabinet->currentIndex())->setHeartbeatPaused(paused);
     });
     connect(apply, &QPushButton::clicked, this, &SimulatorWindow::applyState);
-    connect(putParcel, &QPushButton::clicked, this, [this] { applyDeposit(DepositAction::Put); });
-    connect(closeDepositDoor, &QPushButton::clicked, this, [this] { applyDeposit(DepositAction::Close); });
+    connect(putParcel, &QPushButton::clicked, this, [this] { applyParcelAction(ParcelAction::Put); });
+    connect(takeParcel, &QPushButton::clicked, this, [this] { applyParcelAction(ParcelAction::Take); });
+    connect(closeDepositDoor, &QPushButton::clicked, this, [this] { applyParcelAction(ParcelAction::Close); });
     connect(reset, &QPushButton::clicked, this, &SimulatorWindow::resetState);
 
     notice->setToolTip(store.filePath());
@@ -150,13 +151,16 @@ void SimulatorWindow::buildUi()
     workspace->addWidget(table, 1);
 
     auto *actions = new QVBoxLayout;
-    auto *depositPanel = new QGroupBox(tr("存件操作"), root);
+    auto *depositPanel = new QGroupBox(tr("存取件操作"), root);
     auto *depositButtons = new QVBoxLayout(depositPanel);
     putParcel = new QPushButton(tr("模拟放入"), depositPanel);
     putParcel->setObjectName(QStringLiteral("putDepositParcel"));
     closeDepositDoor = new QPushButton(tr("关闭柜门"), depositPanel);
     closeDepositDoor->setObjectName(QStringLiteral("closeDepositDoor"));
+    takeParcel = new QPushButton(tr("模拟取出"), depositPanel);
+    takeParcel->setObjectName(QStringLiteral("takePickupParcel"));
     depositButtons->addWidget(putParcel);
+    depositButtons->addWidget(takeParcel);
     depositButtons->addWidget(closeDepositDoor);
     actions->addWidget(depositPanel);
 
@@ -253,8 +257,9 @@ void SimulatorWindow::updateControls()
     reset->setEnabled(active == 0 && store.canReset());
     const bool registered = selected && selected->isRegistered();
     const int row = table->currentRow();
-    putParcel->setEnabled(registered && store.canApplyDeposit(index, row, DepositAction::Put));
-    closeDepositDoor->setEnabled(registered && store.canApplyDeposit(index, row, DepositAction::Close));
+    putParcel->setEnabled(registered && store.canApplyParcelAction(index, row, ParcelAction::Put));
+    takeParcel->setEnabled(registered && store.canApplyParcelAction(index, row, ParcelAction::Take));
+    closeDepositDoor->setEnabled(registered && store.canApplyParcelAction(index, row, ParcelAction::Close));
 }
 
 void SimulatorWindow::showCabinet()
@@ -322,7 +327,7 @@ void SimulatorWindow::applyState()
     showCabinet();
 }
 
-void SimulatorWindow::applyDeposit(DepositAction action)
+void SimulatorWindow::applyParcelAction(ParcelAction action)
 {
     const int index = cabinet->currentIndex();
     const int row = table->currentRow();
@@ -330,8 +335,8 @@ void SimulatorWindow::applyDeposit(DepositAction action)
         return;
 
     QString error;
-    if (!store.applyDeposit(index, row, action, error)) {
-        notice->setText(tr("存件操作失败：%1").arg(error));
+    if (!store.applyParcelAction(index, row, action, error)) {
+        notice->setText(tr("存取件操作失败：%1").arg(error));
         return;
     }
 
@@ -340,8 +345,9 @@ void SimulatorWindow::applyDeposit(DepositAction action)
     const auto id = lockers.at(row).toObject().value("locker_id").toString();
     device->setLockers(lockers);
     if (device->publishLocker(row)) {
-        notice->setText(action == DepositAction::Put ? tr("已放入 %1 并上报占用。").arg(id)
-                                                   : tr("已关闭 %1 并上报柜门状态。").arg(id));
+        notice->setText((action == ParcelAction::Put ? tr("已放入 %1 并上报占用。")
+            : action == ParcelAction::Take ? tr("已从 %1 取出并上报空闲。")
+                                           : tr("已关闭 %1 并上报柜门状态。")).arg(id));
     } else {
         notice->setText(tr("已保存 %1 的本地状态，上报未完成。").arg(id));
     }

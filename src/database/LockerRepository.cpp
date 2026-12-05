@@ -385,23 +385,28 @@ bool LockerRepository::releaseUnsentReservation(const QString &operationId, cons
         return fail(tr("释放预留需要原因和有效时间"));
     }
     return transaction([&] {
-        QString parcelId, lockerId, cabinetId;
-        if (!queryRows("SELECT o.parcel_id,o.locker_id,l.cabinet_id FROM operations o "
-                       "JOIN lockers l ON l.id=o.locker_id WHERE o.id=? AND o.kind='DEPOSIT' AND o.status='RESERVED'",
+        QString parcelId, lockerId, cabinetId, kind;
+        if (!queryRows("SELECT o.parcel_id,o.locker_id,l.cabinet_id,o.kind FROM operations o "
+                       "JOIN lockers l ON l.id=o.locker_id WHERE o.id=? AND o.kind IN ('DEPOSIT','PICKUP') "
+                       "AND o.status='RESERVED'",
                        {operationId}, [&](const QSqlQuery &row) {
             parcelId = row.value(0).toString();
             lockerId = row.value(1).toString();
             cabinetId = row.value(2).toString();
+            kind = row.value(3).toString();
         })) {
             return false;
         }
         if (parcelId.isEmpty()) {
-            return fail(tr("仅可释放尚未发送的存件预留"));
+            return fail(tr("仅可释放尚未发送的业务预留"));
         }
-        return updateParcelState(parcelId, ParcelState::PendingDeposit, ParcelState::Cancelled)
+        const bool pickup = kind == "PICKUP";
+        return updateParcelState(parcelId, pickup ? ParcelState::PendingPickup : ParcelState::PendingDeposit,
+                                 pickup ? ParcelState::Stored : ParcelState::Cancelled)
             && execute("UPDATE operations SET status='FAILED',updated_at=?,error=? WHERE id=? AND status='RESERVED'",
                        {writeTime(now), reason, operationId}, true)
-            && appendAudit({operationId, cabinetId, lockerId, "RELEASE_RESERVATION", "CANCELLED", now, reason});
+            && appendAudit({operationId, cabinetId, lockerId, "RELEASE_RESERVATION",
+                            pickup ? "STORED" : "CANCELLED", now, reason});
     });
 }
 
@@ -497,17 +502,21 @@ bool LockerRepository::beginMaintenance(const LockerCommand &command, const QDat
     });
 }
 
-bool LockerRepository::beginDepositCommand(const LockerCommand &command, const QDateTime &now,
-                                           const QDateTime &deadline)
+bool LockerRepository::beginParcelCommand(const LockerCommand &command, const QDateTime &now,
+                                          const QDateTime &deadline)
 {
+    if (command.purpose == CommandPurpose::Maintenance)
+        return fail(tr("业务命令类型无效"));
+    const bool pickup = command.purpose == CommandPurpose::Pickup;
     return transaction([&] {
         return execute("UPDATE operations SET status='SENT',updated_at=?,session_id=?,deadline_at=? "
-                       "WHERE id=? AND locker_id=? AND kind='DEPOSIT' AND status='RESERVED' "
+                       "WHERE id=? AND locker_id=? AND kind=? AND status='RESERVED' "
                        "AND EXISTS (SELECT 1 FROM parcels p JOIN lockers l ON l.id=p.locker_id "
                        "WHERE p.id=operations.parcel_id AND p.locker_id=operations.locker_id "
-                       "AND p.status='PENDING_DEPOSIT' AND l.cabinet_id=?)",
+                       "AND p.status=? AND l.cabinet_id=?)",
                        {writeTime(now), command.sessionId, writeTime(deadline), command.id,
-                        command.lockerId, command.cabinetId}, true)
+                        command.lockerId, pickup ? "PICKUP" : "DEPOSIT",
+                        pickup ? "PENDING_PICKUP" : "PENDING_DEPOSIT", command.cabinetId}, true)
             && recordCommandSent(command, now);
     });
 }
@@ -528,11 +537,14 @@ bool LockerRepository::setCommandPhase(const LockerCommand &command, OperationSt
     const auto source = encode(expected, operationStates);
     const auto target = encode(phase, operationStates);
     return transaction([&] {
-        if (command.purpose == CommandPurpose::Deposit &&
+        if (command.purpose != CommandPurpose::Maintenance &&
             (phase == OperationState::Failed || phase == OperationState::Uncertain)) {
-            const auto parcelState = phase == OperationState::Failed ? "CANCELLED" : "RECONCILE_REQUIRED";
+            const bool pickup = command.purpose == CommandPurpose::Pickup;
+            const auto parcelState = phase == OperationState::Uncertain ? "RECONCILE_REQUIRED"
+                : pickup ? "STORED" : "CANCELLED";
             if (!execute("UPDATE parcels SET status=? WHERE id=(SELECT parcel_id FROM operations WHERE id=?) "
-                         "AND status='PENDING_DEPOSIT'", {parcelState, command.id}, true))
+                         "AND status=?", {parcelState, command.id, pickup ? "PENDING_PICKUP" : "PENDING_DEPOSIT"},
+                         true))
                 return false;
         }
         return execute("UPDATE operations SET status=?,updated_at=?,deadline_at=?,error=? "
@@ -545,6 +557,66 @@ bool LockerRepository::setCommandPhase(const LockerCommand &command, OperationSt
                         reason, command.id, source}, true)
             && appendAudit({command.id, command.cabinetId, command.lockerId, command.action, target, now, reason});
     });
+}
+
+bool LockerRepository::findPickup(const QString &code, const QDateTime &now, std::optional<Parcel> &out)
+{
+    out.reset();
+    int matches = 0;
+    if (!queryRows("SELECT id,locker_id,code_salt,code_hash FROM parcels WHERE status='STORED' "
+                   "AND code_expires_at>? AND code_salt IS NOT NULL AND code_hash IS NOT NULL",
+                   {writeTime(now)}, [&](const QSqlQuery &row) {
+                       if (equalHash(pickupHash(row.value(2).toByteArray(), code), row.value(3).toByteArray())) {
+                           ++matches;
+                           out = Parcel{row.value(0).toString(), row.value(1).toString(), ParcelState::Stored};
+                       }
+                   }))
+        return false;
+    if (matches != 1)
+        out.reset();
+    return true;
+}
+
+bool LockerRepository::reservePickup(const Parcel &parcel, const QString &cabinetId, const QString &code,
+                                    const QString &operationId, const QDateTime &now)
+{
+    return transaction([&] {
+        std::optional<Parcel> verified;
+        if (!findPickup(code, now, verified))
+            return false;
+        if (!verified || verified->id != parcel.id || verified->lockerId != parcel.lockerId)
+            return fail(tr("取件资格已变化，请重新核验"));
+
+        return updateParcelState(parcel.id, ParcelState::Stored, ParcelState::PendingPickup)
+            && insertOperation({{operationId, parcel.lockerId, OperationState::Reserved}, parcel.id,
+                                "PICKUP", now, now, {}})
+            && appendAudit({operationId, cabinetId, parcel.lockerId, "RESERVE_PICKUP", "RESERVED", now, {}});
+    });
+}
+
+bool LockerRepository::completePickup(const LockerCommand &command, const QDateTime &now)
+{
+    if (command.purpose != CommandPurpose::Pickup || !now.isValid())
+        return fail(tr("取件完成请求无效"));
+    return transaction([&] {
+        return execute("UPDATE parcels SET status='PICKED_UP',picked_at=?,code_hash=NULL,code_salt=NULL,"
+                       "code_expires_at=NULL WHERE status='PENDING_PICKUP' AND locker_id=? "
+                       "AND id=(SELECT o.parcel_id FROM operations o JOIN lockers l ON l.id=o.locker_id "
+                       "WHERE o.id=? AND o.session_id=? AND o.locker_id=parcels.locker_id AND l.cabinet_id=? "
+                       "AND o.kind='PICKUP' AND o.status='WAIT_CLOSE')",
+                       {writeTime(now), command.lockerId, command.id, command.sessionId, command.cabinetId}, true)
+            && finishParcelOperation(command, now, "PICKUP_COMPLETED", tr("已核对柜门关闭且格口空闲"));
+    });
+}
+
+bool LockerRepository::finishParcelOperation(const LockerCommand &command, const QDateTime &now,
+                                            const QString &auditAction, const QString &auditDetail)
+{
+    return execute("UPDATE operations SET status='SUCCEEDED',updated_at=?,deadline_at=NULL,error='' "
+                   "WHERE id=? AND status='WAIT_CLOSE'", {writeTime(now), command.id}, true)
+        && execute("UPDATE command_records SET status='SUCCEEDED',error='' "
+                   "WHERE request_id=? AND status='WAIT_CLOSE'", {command.id}, true)
+        && appendAudit({command.id, command.cabinetId, command.lockerId, auditAction, "SUCCEEDED", now, auditDetail});
 }
 
 bool LockerRepository::completeDeposit(const LockerCommand &command, const QDateTime &now, DepositReceipt &out)
@@ -597,12 +669,7 @@ bool LockerRepository::completeDeposit(const LockerCommand &command, const QDate
         return execute("UPDATE parcels SET status='STORED',code_hash=?,code_salt=?,code_expires_at=?,deposited_at=? "
                        "WHERE id=? AND status='PENDING_DEPOSIT'",
                        {pickupHash(salt, receipt.code), salt, expires, depositTime, receipt.parcelId}, true)
-            && execute("UPDATE operations SET status='SUCCEEDED',updated_at=?,deadline_at=NULL,error='' "
-                       "WHERE id=? AND status='WAIT_CLOSE'", {depositTime, command.id}, true)
-            && execute("UPDATE command_records SET status='SUCCEEDED',error='' "
-                       "WHERE request_id=? AND status='WAIT_CLOSE'", {command.id}, true)
-            && appendAudit({command.id, command.cabinetId, command.lockerId, "DEPOSIT_COMPLETED", "SUCCEEDED", now,
-                            tr("已核对柜门关闭且格口占用")});
+            && finishParcelOperation(command, now, "DEPOSIT_COMPLETED", tr("已核对柜门关闭且格口占用"));
     });
     if (saved)
         out = receipt;

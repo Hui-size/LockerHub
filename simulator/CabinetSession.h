@@ -23,7 +23,7 @@ public:
     void setHeartbeatPaused(bool paused);
     bool publishLocker(int index);
     void setLockers(const QJsonArray &value) { lockers = value; }
-    void setDoorWriter(std::function<bool(int, const QString &, const QString &, bool, QString &)> writer);
+    void setDoorWriter(std::function<bool(int, const QString &, const QString &, const QString &, QString &)> writer);
     void start(const QString &host, quint16 port);
     void stop();
 
@@ -49,7 +49,7 @@ private:
         QJsonObject payload;
     };
 
-    std::function<bool(int, const QString &, const QString &, bool, QString &)> writeDoor;
+    std::function<bool(int, const QString &, const QString &, const QString &, QString &)> writeDoor;
     QHash<QUuid, Reply> replies;
     qint64 lastIncoming = 0;
     const QString id;

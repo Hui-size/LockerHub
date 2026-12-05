@@ -72,7 +72,8 @@ QWidget *buildTouchPanel(CabinetView *view)
 
     auto *pickup = new QPushButton(QObject::tr("取件"), panel);
     pickup->setObjectName(QStringLiteral("touchPickupButton"));
-    pickup->setEnabled(false);
+    pickup->setCursor(Qt::PointingHandCursor);
+    QObject::connect(pickup, &QPushButton::clicked, view, &CabinetView::pickupRequested);
     layout->addWidget(pickup);
     return panel;
 }

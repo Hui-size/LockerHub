@@ -21,6 +21,7 @@ public:
 signals:
     void doorSelected(int number);
     void depositRequested();
+    void pickupRequested();
 
 protected:
     void resizeEvent(QResizeEvent *event) override;

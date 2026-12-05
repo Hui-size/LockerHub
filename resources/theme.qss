@@ -208,7 +208,8 @@ QFrame#touchScreen QPushButton:disabled {
     border-color: #627F93;
 }
 
-QWidget#parcelsPage QLabel#depositResult {
+QWidget#parcelsPage QLabel#depositResult,
+QWidget#parcelsPage QLabel#pickupResult {
     color: #253747;
     background: #EDF5F4;
     border-left: 3px solid #0F766E;

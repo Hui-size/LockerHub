@@ -195,6 +195,10 @@ void MainWindow::setupNavigation()
         ui->pages->setCurrentWidget(parcelPage);
         parcelPage->beginForCabinet(cabinet ? cabinet->id : QString{});
     });
+    connect(cabinetPage, &CabinetPage::pickupRequested, this, [this, parcelPage] {
+        ui->pages->setCurrentWidget(parcelPage);
+        parcelPage->beginPickup();
+    });
     connect(navigation, &QButtonGroup::idClicked, ui->pages, &QStackedWidget::setCurrentIndex);
     connect(ui->pages, &QStackedWidget::currentChanged, navigation, [navigation](int index) {
         if (auto *button = navigation->button(index)) {

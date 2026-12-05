@@ -29,7 +29,8 @@ bool validLockers(const SimCabinet &cabinet, const QJsonArray &lockers)
             return false;
         const auto purpose = row.value("active_purpose");
         if (!purpose.isUndefined() &&
-            (purpose.toString() != "deposit" || QUuid(row.value("active_request_id").toString()).isNull()))
+            ((purpose.toString() != "deposit" && purpose.toString() != "pickup") ||
+             QUuid(row.value("active_request_id").toString()).isNull()))
             return false;
     }
 
@@ -163,21 +164,21 @@ bool SnapshotStore::update(int cabinet, int locker, const QString &door, const Q
     }
 
     auto row = current.at(cabinet).lockers.at(locker).toObject();
-    const bool deposit = row.value("active_purpose").toString() == "deposit";
-    if (deposit && (row.value("door").toString() != door || row.value("occupancy").toString() != occupancy)) {
-        error = label("格口正在存件，测试编辑仅可调整设备健康状态。");
+    const bool parcelOperation = row.contains("active_purpose");
+    if (parcelOperation && (row.value("door").toString() != door || row.value("occupancy").toString() != occupancy)) {
+        error = label("格口正在办理存取件，测试编辑仅可调整设备健康状态。");
         return false;
     }
     row.insert("door", door);
     row.insert("occupancy", occupancy);
     row.insert("health", health);
-    if (!deposit)
+    if (!parcelOperation)
         row.insert("active_request_id", QJsonValue::Null);
     return writeLocker(cabinet, locker, row, error);
 }
 
 bool SnapshotStore::saveCommandDoor(int cabinet, int locker, const QString &door,
-                                        const QString &requestId, bool deposit, QString &error)
+                                        const QString &requestId, const QString &purpose, QString &error)
 {
     if (!isReady() || cabinet < 0 || cabinet >= current.size() ||
         locker < 0 || locker >= current.at(cabinet).lockers.size()) {
@@ -188,14 +189,14 @@ bool SnapshotStore::saveCommandDoor(int cabinet, int locker, const QString &door
     auto row = current.at(cabinet).lockers.at(locker).toObject();
     row.insert("door", door);
     row.insert("active_request_id", requestId);
-    if (deposit)
-        row.insert("active_purpose", QStringLiteral("deposit"));
+    if (purpose == "deposit" || purpose == "pickup")
+        row.insert("active_purpose", purpose);
     else
         row.remove("active_purpose");
     return writeLocker(cabinet, locker, row, error);
 }
 
-bool SnapshotStore::canApplyDeposit(int cabinet, int locker, DepositAction action) const
+bool SnapshotStore::canApplyParcelAction(int cabinet, int locker, ParcelAction action) const
 {
     if (!isReady() || cabinet < 0 || cabinet >= current.size() ||
         locker < 0 || locker >= current.at(cabinet).lockers.size())
@@ -203,24 +204,34 @@ bool SnapshotStore::canApplyDeposit(int cabinet, int locker, DepositAction actio
 
     const auto row = current.at(cabinet).lockers.at(locker).toObject();
     const auto occupancy = row.value("occupancy").toString();
-    return row.value("active_purpose").toString() == "deposit" &&
-        !QUuid(row.value("active_request_id").toString()).isNull() &&
-        row.value("door").toString() == "OPEN" && row.value("health").toString() == "NORMAL" &&
-        (occupancy == "EMPTY" || (action == DepositAction::Close && occupancy == "OCCUPIED"));
+    const auto purpose = row.value("active_purpose").toString();
+    if ((purpose != "deposit" && purpose != "pickup") ||
+        QUuid(row.value("active_request_id").toString()).isNull() ||
+        row.value("door").toString() != "OPEN" || row.value("health").toString() != "NORMAL")
+        return false;
+
+    switch (action) {
+    case ParcelAction::Put: return purpose == "deposit" && occupancy == "EMPTY";
+    case ParcelAction::Take: return purpose == "pickup" && occupancy == "OCCUPIED";
+    case ParcelAction::Close: return occupancy == "EMPTY" || occupancy == "OCCUPIED";
+    }
+    return false;
 }
 
-bool SnapshotStore::applyDeposit(int cabinet, int locker, DepositAction action, QString &error)
+bool SnapshotStore::applyParcelAction(int cabinet, int locker, ParcelAction action, QString &error)
 {
-    if (!canApplyDeposit(cabinet, locker, action)) {
-        error = label("只能操作已开启、健康的存件格口。");
+    if (!canApplyParcelAction(cabinet, locker, action)) {
+        error = label("只能操作已开启、健康的存取件格口。");
         return false;
     }
 
     auto row = current.at(cabinet).lockers.at(locker).toObject();
-    if (action == DepositAction::Put) {
+    if (action == ParcelAction::Put) {
         row.insert("occupancy", QStringLiteral("OCCUPIED"));
+    } else if (action == ParcelAction::Take) {
+        row.insert("occupancy", QStringLiteral("EMPTY"));
     } else {
-        // 关门上报仍携带存件 UUID，主端据此核对当前操作。
+        // 关门上报仍携带业务 UUID，主端据此核对当前操作。
         row.insert("door", QStringLiteral("CLOSED"));
         row.remove("active_purpose");
     }

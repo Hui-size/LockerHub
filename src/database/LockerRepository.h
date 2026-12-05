@@ -68,7 +68,7 @@ struct AlarmRecord
     QString note;
 };
 
-enum class CommandPurpose { Maintenance, Deposit };
+enum class CommandPurpose { Maintenance, Deposit, Pickup };
 
 struct LockerCommand
 {
@@ -124,10 +124,14 @@ public:
     bool recoverUnfinished(const QDateTime &now, int &count);
     bool beginMaintenance(const LockerCommand &command, const QDateTime &now,
                           const QDateTime &deadline);
-    bool beginDepositCommand(const LockerCommand &command, const QDateTime &now, const QDateTime &deadline);
+    bool beginParcelCommand(const LockerCommand &command, const QDateTime &now, const QDateTime &deadline);
     bool setCommandPhase(const LockerCommand &command, OperationState expected,
                              OperationState phase, const QDateTime &now, const QDateTime &deadline,
                              const QString &reason = {}, bool receivedAck = false);
+    bool findPickup(const QString &code, const QDateTime &now, std::optional<Parcel> &out);
+    bool reservePickup(const Parcel &parcel, const QString &cabinetId, const QString &code,
+                       const QString &operationId, const QDateTime &now);
+    bool completePickup(const LockerCommand &command, const QDateTime &now);
     bool completeDeposit(const LockerCommand &command, const QDateTime &now, DepositReceipt &out);
     bool countPendingReview(int &count);
     bool countParcelsForReview(int &count);
@@ -142,6 +146,8 @@ private:
     bool transaction(const std::function<bool()> &work);
     bool fail(const QString &message);
     bool queryPrepared(QSqlQuery &query, const QString &sql, const QVariantList &values);
+    bool finishParcelOperation(const LockerCommand &command, const QDateTime &now,
+                               const QString &auditAction, const QString &auditDetail);
     bool recordCommandSent(const LockerCommand &command, const QDateTime &now);
     bool markForReview(const QString &operationId, const QString &parcelId, const QDateTime &now,
                        const QString &reason);
