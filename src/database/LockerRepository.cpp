@@ -6,6 +6,7 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QStringList>
+#include <QUuid>
 #include <algorithm>
 
 namespace {
@@ -471,13 +472,96 @@ bool LockerRepository::countParcelsForReview(int &count)
                      {}, [&](const QSqlQuery &row) { count = row.value(0).toInt(); });
 }
 
+bool LockerRepository::readParcelsForReview(QList<ParcelReview> &out)
+{
+    out.clear();
+    return queryRows("SELECT p.id,l.cabinet_id,l.id FROM parcels p JOIN lockers l ON l.id=p.locker_id "
+                     "WHERE p.status='RECONCILE_REQUIRED' ORDER BY l.cabinet_id,l.id",
+                     {}, [&](const QSqlQuery &row) {
+        out.append({row.value(0).toString(), row.value(1).toString(), row.value(2).toString()});
+    });
+}
+
+bool LockerRepository::discardReviewParcel(const ParcelReview &entry, const QDateTime &now, QString &operationId)
+{
+    QString resolved;
+    const bool saved = transaction([&] {
+        QString status;
+        QString parcelId;
+        if (!queryRows("SELECT id,status,parcel_id FROM operations WHERE locker_id=? "
+                       "AND status IN ('RESERVED','SENT','ACKED','WAIT_CLOSE','UNCERTAIN')",
+                       {entry.lockerId}, [&](const QSqlQuery &row) {
+            resolved = row.value(0).toString();
+            status = row.value(1).toString();
+            parcelId = row.value(2).toString();
+        })) {
+            return false;
+        }
+        if (!resolved.isEmpty() && (status != "UNCERTAIN" || parcelId != entry.parcelId))
+            return fail(tr("该格口还有其他待处理操作"));
+
+        const auto reason = tr("人工移除待核对包裹 %1，已安排清空模拟格口").arg(entry.parcelId);
+        if (!execute("UPDATE parcels SET status='CANCELLED',code_hash=NULL,code_salt=NULL,code_expires_at=NULL "
+                     "WHERE id=? AND locker_id=? AND status='RECONCILE_REQUIRED' "
+                     "AND EXISTS (SELECT 1 FROM lockers WHERE id=? AND cabinet_id=?)",
+                     {entry.parcelId, entry.lockerId, entry.lockerId, entry.cabinetId}, true)) {
+            return false;
+        }
+        if (!resolved.isEmpty() &&
+            (!execute("UPDATE operations SET status='FAILED',updated_at=?,deadline_at=NULL "
+                      "WHERE id=? AND status='UNCERTAIN'", {writeTime(now), resolved}, true) ||
+             !execute("UPDATE command_records SET status='FAILED' WHERE operation_id=? AND status='UNCERTAIN'",
+                      {resolved}))) {
+            return false;
+        }
+        const auto request = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        return execute("INSERT INTO command_records(request_id,operation_id,action,cabinet_id,locker_id,status) "
+                       "VALUES (?,?,'clear_locker',?,?,'PENDING_CLEAR')",
+                       {request, nullableId(resolved), entry.cabinetId, entry.lockerId})
+            && appendAudit({resolved, entry.cabinetId, entry.lockerId, "DISCARD_REVIEW_PARCEL",
+                            "CANCELLED", now, reason});
+    });
+    if (saved)
+        operationId = resolved;
+    return saved;
+}
+
+bool LockerRepository::readPendingReviewClears(QList<LockerCommand> &out)
+{
+    out.clear();
+    return queryRows("SELECT request_id,cabinet_id,locker_id FROM command_records "
+                     "WHERE action='clear_locker' AND status='PENDING_CLEAR'",
+                     {}, [&](const QSqlQuery &row) {
+        out.append({row.value(0).toString(), row.value(1).toString(), row.value(2).toString(),
+                    {}, QStringLiteral("clear_locker")});
+    });
+}
+
+bool LockerRepository::confirmReviewClear(const LockerCommand &command, bool &confirmed)
+{
+    if (!manager.isReady())
+        return fail(tr("数据库未就绪"));
+    QSqlQuery query(QSqlDatabase::database(manager.connectionName(), false));
+    confirmed = false;
+    if (!queryPrepared(query, "UPDATE command_records SET status='SUCCEEDED',session_id=? "
+                       "WHERE request_id=? AND cabinet_id=? AND locker_id=? "
+                       "AND action='clear_locker' AND status='PENDING_CLEAR'",
+                       {command.sessionId, command.id, command.cabinetId, command.lockerId})) {
+        return false;
+    }
+    confirmed = query.numRowsAffected() == 1;
+    return true;
+}
+
 bool LockerRepository::readAllocationHolds(QSet<QString> &out)
 {
     QSet<QString> held;
     if (!queryRows("SELECT locker_id FROM parcels "
                    "WHERE status IN ('PENDING_DEPOSIT','STORED','PENDING_PICKUP','RECONCILE_REQUIRED') "
                    "UNION SELECT locker_id FROM operations "
-                   "WHERE status IN ('RESERVED','SENT','ACKED','WAIT_CLOSE','UNCERTAIN')",
+                   "WHERE status IN ('RESERVED','SENT','ACKED','WAIT_CLOSE','UNCERTAIN') "
+                   "UNION SELECT locker_id FROM command_records "
+                   "WHERE action='clear_locker' AND status='PENDING_CLEAR'",
                    {}, [&](const QSqlQuery &row) { held.insert(row.value(0).toString()); }))
         return false;
     out = held;

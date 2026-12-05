@@ -12,11 +12,13 @@ SOURCES += \
     src/services/LockerService.cpp \
     src/services/DeviceSync.cpp \
     src/services/CommandTracker.cpp \
+    src/services/DoorMonitor.cpp \
     src/services/ParcelService.cpp \
     src/network/TcpServer.cpp \
     src/ui/MainWindow.cpp \
     src/ui/PlaceholderPage.cpp \
     src/ui/ParcelPage.cpp \
+    src/ui/ParcelReviewDialog.cpp \
     src/ui/CabinetPage.cpp \
     src/ui/CabinetSelection.cpp \
     src/ui/CampusPage.cpp \
@@ -33,11 +35,13 @@ HEADERS += \
     src/services/LockerService.h \
     src/services/DeviceSync.h \
     src/services/CommandTracker.h \
+    src/services/DoorMonitor.h \
     src/services/ParcelService.h \
     src/network/TcpServer.h \
     src/ui/MainWindow.h \
     src/ui/PlaceholderPage.h \
     src/ui/ParcelPage.h \
+    src/ui/ParcelReviewDialog.h \
     src/ui/CabinetPage.h \
     src/ui/CabinetSelection.h \
     src/ui/CampusPage.h \

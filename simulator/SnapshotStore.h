@@ -26,6 +26,7 @@ public:
                 const QString &health, QString &error);
     bool saveCommandDoor(int cabinet, int locker, const QString &door, const QString &requestId,
                          const QString &purpose, QString &error);
+    bool expireDoor(int cabinet, int locker, bool jammed, QString &error);
     bool canApplyParcelAction(int cabinet, int locker, ParcelAction action) const;
     bool applyParcelAction(int cabinet, int locker, ParcelAction action, QString &error);
     bool reset(QString &error);

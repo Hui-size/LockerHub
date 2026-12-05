@@ -39,6 +39,7 @@ private:
     QSpinBox *port = nullptr;
     QLabel *connection = nullptr;
     QLabel *notice = nullptr;
+    QLabel *doorTimeoutNotice = nullptr;
     QPushButton *toggle = nullptr;
     QPushButton *connectAll = nullptr;
     QPushButton *disconnectAll = nullptr;
@@ -49,6 +50,8 @@ private:
     QPushButton *closeDepositDoor = nullptr;
     QCheckBox *testMode = nullptr;
     QCheckBox *pauseHeartbeat = nullptr;
+    QCheckBox *shortDoorTimeout = nullptr;
+    QCheckBox *jamDoor = nullptr;
     QComboBox *door = nullptr;
     QComboBox *occupancy = nullptr;
     QComboBox *health = nullptr;

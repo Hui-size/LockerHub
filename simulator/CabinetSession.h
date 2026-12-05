@@ -1,9 +1,11 @@
 #pragma once
 
+#include "DoorTiming.h"
 #include "FrameDecoder.h"
 
 #include <QElapsedTimer>
 #include <QHash>
+#include <QSet>
 #include <functional>
 #include <QJsonArray>
 #include <QTcpSocket>
@@ -22,7 +24,12 @@ public:
     bool isHeartbeatPaused() const { return heartbeatPaused; }
     void setHeartbeatPaused(bool paused);
     bool publishLocker(int index);
-    void setLockers(const QJsonArray &value) { lockers = value; }
+    void setLockers(const QJsonArray &value);
+    void setShortDoorTimeout(bool enabled);
+    void setDoorJammed(int index, bool jammed);
+    bool isDoorJammed(int index) const { return jammedDoors.contains(index); }
+    void resetDoorTests();
+    void setExpiryWriter(std::function<bool(int, bool, QString &)> writer);
     void setDoorWriter(std::function<bool(int, const QString &, const QString &, const QString &, QString &)> writer);
     void start(const QString &host, quint16 port);
     void stop();
@@ -38,6 +45,8 @@ private:
     void receive();
     void handleRegistration(const LockerProtocol::Message &message);
     void sendHeartbeat();
+    void updateDoorTimer(int index);
+    void expireDoor(int index);
     QJsonObject snapshotPayload() const;
     void handleCommand(const LockerProtocol::Message &message);
     QString executeDoorCommand(const QJsonObject &payload, const QUuid &request);
@@ -51,6 +60,10 @@ private:
 
     std::function<bool(int, const QString &, const QString &, const QString &, QString &)> writeDoor;
     QHash<QUuid, Reply> replies;
+    std::function<bool(int, bool, QString &)> writeExpiry;
+    QHash<int, QTimer *> doorTimers;
+    QSet<int> jammedDoors;
+    int doorTimeoutMs = DoorTiming::AutoCloseMs;
     qint64 lastIncoming = 0;
     const QString id;
     const QString name;

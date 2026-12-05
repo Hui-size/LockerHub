@@ -40,7 +40,7 @@ QLabel#databaseError {
     padding: 8px 12px;
 }
 
-QLabel#databaseNotice {
+QLabel#databaseNotice, QLabel#doorAlarmNotice {
     color: #793A06;
     background: #FFF5DF;
     border: 1px solid #E7BA72;

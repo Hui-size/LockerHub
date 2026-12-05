@@ -86,7 +86,7 @@ QString snapshotError(const QJsonValue &lockers, const QString &device)
 QString commandError(Type type, const QJsonObject &data, const QString &device)
 {
     const auto action = data.value("action");
-    if (!oneOf(action, {"open_door", "close_door", "request_snapshot"}))
+    if (!oneOf(action, {"open_door", "close_door", "request_snapshot", "clear_locker"}))
         return QStringLiteral("action");
     const auto id = data.value("locker_id");
     if (!lockerId(id, device) && !(action.toString() == "request_snapshot" && optional(id)))
@@ -102,6 +102,8 @@ QString commandError(Type type, const QJsonObject &data, const QString &device)
     }
 
     if (!oneOf(data.value("purpose"), {"deposit", "pickup", "maintenance"}))
+        return QStringLiteral("purpose");
+    if (action.toString() == "clear_locker" && data.value("purpose").toString() != "maintenance")
         return QStringLiteral("purpose");
     if (!data.value("params").isObject())
         return QStringLiteral("params");

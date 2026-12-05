@@ -187,6 +187,102 @@ void CabinetSession::sendHeartbeat()
         send(Type::Heartbeat, {{"uptime_ms", uptime.elapsed()}});
 }
 
+void CabinetSession::setLockers(const QJsonArray &value)
+{
+    lockers = value;
+    for (int i = 0; i < lockers.size(); ++i)
+        updateDoorTimer(i);
+    for (auto it = doorTimers.cbegin(); it != doorTimers.cend(); ++it) {
+        if (it.key() >= lockers.size())
+            it.value()->stop();
+    }
+}
+
+void CabinetSession::setShortDoorTimeout(bool enabled)
+{
+    doorTimeoutMs = enabled ? DoorTiming::TestAutoCloseMs : DoorTiming::AutoCloseMs;
+}
+
+void CabinetSession::setDoorJammed(int index, bool jammed)
+{
+    if (index < 0 || index >= lockers.size())
+        return;
+    if (jammed)
+        jammedDoors.insert(index);
+    else
+        jammedDoors.remove(index);
+}
+
+void CabinetSession::resetDoorTests()
+{
+    jammedDoors.clear();
+    setShortDoorTimeout(false);
+}
+
+void CabinetSession::setExpiryWriter(std::function<bool(int, bool, QString &)> writer)
+{
+    writeExpiry = std::move(writer);
+}
+
+void CabinetSession::updateDoorTimer(int index)
+{
+    auto *clock = doorTimers.value(index);
+    const auto row = lockers.at(index).toObject();
+    if (row.value("door").toString() != "OPEN" || row.value("health").toString() != "NORMAL") {
+        if (clock)
+            clock->stop();
+        return;
+    }
+
+    if (!clock) {
+        clock = new QTimer(this);
+        clock->setSingleShot(true);
+        clock->setTimerType(Qt::PreciseTimer);
+        connect(clock, &QTimer::timeout, this, [this, index] { expireDoor(index); });
+        doorTimers.insert(index, clock);
+    }
+    if (!clock->isActive())
+        clock->start(doorTimeoutMs);
+}
+
+void CabinetSession::expireDoor(int index)
+{
+    if (index < 0 || index >= lockers.size())
+        return;
+
+    auto row = lockers.at(index).toObject();
+    if (row.value("door").toString() != "OPEN" || row.value("health").toString() != "NORMAL")
+        return;
+    const bool jammed = isDoorJammed(index);
+    const auto lockerId = row.value("locker_id").toString();
+    QString error;
+    if (!writeExpiry || !writeExpiry(index, jammed, error)) {
+        emit activity(tr("%1 自动关门未能保存：%2").arg(lockerId, error));
+        return;
+    }
+
+    if (jammed) {
+        row.insert("health", QStringLiteral("FAULT"));
+    } else {
+        row.insert("door", QStringLiteral("CLOSED"));
+        row.remove("active_purpose");
+    }
+    lockers.replace(index, row);
+    emit lockerChanged();
+    emit activity(jammed ? tr("%1 卡门，保持开启并标记故障").arg(lockerId)
+                         : tr("%1 超时自动关闭").arg(lockerId));
+
+    if (!publishLocker(index))
+        return;
+    const auto request = row.value("active_request_id");
+    send(Type::Event, {{"event_id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                       {"locker_id", lockerId},
+                       {"code", jammed ? "door_close_timeout" : "door_auto_closed"},
+                       {"severity", jammed ? "WARN" : "INFO"},
+                       {"message", jammed ? QStringLiteral("柜门自动关闭超时") : QStringLiteral("柜门已自动关闭")},
+                       {"related_request_id", request.isUndefined() ? QJsonValue::Null : request}});
+}
+
 void CabinetSession::setDoorWriter(std::function<bool(int, const QString &, const QString &, const QString &, QString &)> writer)
 {
     writeDoor = std::move(writer);
@@ -203,6 +299,24 @@ QString CabinetSession::executeDoorCommand(const QJsonObject &payload, const QUu
         auto row = lockers.at(index).toObject();
         if (row.value("locker_id").toString() != lockerId)
             continue;
+        if (action == "clear_locker") {
+            QString error;
+            const auto requestText = request.toString(QUuid::WithoutBraces);
+            const auto closed = QStringLiteral("CLOSED");
+            if (!writeDoor || !writeDoor(index, closed, requestText, action, error)) {
+                emit activity(tr("%1 格口清空保存失败：%2").arg(lockerId, error));
+                return QStringLiteral("SAVE_FAILED");
+            }
+            row.insert("door", closed);
+            row.insert("occupancy", QStringLiteral("EMPTY"));
+            row.insert("active_request_id", requestText);
+            row.remove("active_purpose");
+            lockers.replace(index, row);
+            updateDoorTimer(index);
+            emit lockerChanged();
+            emit activity(tr("%1 已清空并关闭").arg(lockerId));
+            return {};
+        }
         if (row.value("health").toString() != "NORMAL")
             return QStringLiteral("FAULT");
         if (row.contains("active_purpose"))
@@ -236,6 +350,7 @@ QString CabinetSession::executeDoorCommand(const QJsonObject &payload, const QUu
         else
             row.remove("active_purpose");
         lockers.replace(index, row);
+        updateDoorTimer(index);
         emit lockerChanged();
         return {};
     }
@@ -254,18 +369,29 @@ void CabinetSession::handleCommand(const Message &message)
     const auto digest = QCryptographicHash::hash(QJsonDocument(payload).toJson(QJsonDocument::Compact),
                                                  QCryptographicHash::Sha256);
     const auto prior = replies.constFind(request);
-    if (prior != replies.cend() && prior->commandHash == digest) {
+    const bool clear = action == "clear_locker";
+    if (prior != replies.cend() && prior->commandHash == digest &&
+        (!clear || prior->payload.value("ok").toBool())) {
         emit activity(tr("%1 重复请求，返回已保存的 ACK").arg(id));
-        if (send(Type::Ack, prior->payload, request) && action == "request_snapshot" &&
-            prior->payload.value("ok").toBool())
-            send(Type::Snapshot, snapshotPayload());
+        if (send(Type::Ack, prior->payload, request) && prior->payload.value("ok").toBool()) {
+            if (action == "request_snapshot")
+                send(Type::Snapshot, snapshotPayload());
+            if (clear) {
+                for (int index = 0; index < lockers.size(); ++index) {
+                    if (lockers.at(index).toObject().value("locker_id") == locker) {
+                        publishLocker(index);
+                        break;
+                    }
+                }
+            }
+        }
         return;
     }
 
     QString error;
-    if (prior != replies.cend())
+    if (prior != replies.cend() && prior->commandHash != digest)
         error = QStringLiteral("REQUEST_CONFLICT");
-    else if (replies.size() >= 1024)
+    else if (replies.size() >= 1024 && !clear)
         error = QStringLiteral("BUSY");
     else if (payload.value("purpose").toString() != "maintenance" &&
              !((payload.value("purpose").toString() == "deposit" ||
@@ -280,13 +406,17 @@ void CabinetSession::handleCommand(const Message &message)
                 break;
             }
         }
-        error = alreadyApplied ? QStringLiteral("REQUEST_CONFLICT") : executeDoorCommand(payload, request);
+        if (!alreadyApplied)
+            error = executeDoorCommand(payload, request);
+        else if (!clear)
+            error = QStringLiteral("REQUEST_CONFLICT");
     }
 
     const QJsonObject ack{{"action", action}, {"locker_id", locker.isUndefined() ? QJsonValue::Null : locker},
                           {"ok", error.isEmpty()}, {"error_code", error},
                           {"message", error.isEmpty() ? "accepted" : "rejected"}};
-    if (prior == replies.cend() && replies.size() < 1024)
+    if ((prior == replies.cend() && replies.size() < 1024) ||
+        (clear && prior != replies.cend() && prior->commandHash == digest))
         replies.insert(request, {digest, ack});
 
     if (!send(Type::Ack, ack, request) || !error.isEmpty())

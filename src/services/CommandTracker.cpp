@@ -44,6 +44,9 @@ CommandTracker::CommandTracker(TcpServer *server, DeviceSync *sync, LockerServic
         }
     });
     timer.start();
+    reviewRetry.setInterval(2000);
+    connect(&reviewRetry, &QTimer::timeout, this, &CommandTracker::sendPendingReviewClears);
+    reviewRetry.start();
 }
 
 bool CommandTracker::canSend(const QString &cabinetId, const QString &lockerId, DoorState target) const
@@ -163,6 +166,17 @@ void CommandTracker::receiveAck(const Message &message)
 void CommandTracker::observeDoor(const Message &message)
 {
     const auto lockerId = message.payload.value("locker_id").toString();
+    const auto request = QUuid(message.payload.value("active_request_id").toString());
+    if (!request.isNull() && message.payload.value("door").toString() == "CLOSED" &&
+        message.payload.value("occupancy").toString() == "EMPTY") {
+        bool confirmed = false;
+        if (repository->confirmReviewClear({uuidText(request), message.deviceId, lockerId,
+                                           uuidText(message.sessionId), QStringLiteral("clear_locker")}, confirmed)
+            && confirmed) {
+            refreshHolds();
+            emit changed();
+        }
+    }
     auto it = pending.find(lockerId);
     if (it == pending.end() || it->settling || it->deadline.hasExpired() ||
         it->command.cabinetId != message.deviceId || it->command.sessionId != uuidText(message.sessionId))
@@ -270,6 +284,33 @@ void CommandTracker::refreshHolds()
         service->setAllocationHolds(held);
     else
         service->setAllocationHolds(std::nullopt);
+}
+
+void CommandTracker::reviewCleared(const QString &lockerId, const QString &operationId)
+{
+    const auto previous = statuses.constFind(lockerId);
+    if (!operationId.isEmpty() && previous != statuses.cend() && previous->first == operationId)
+        statuses.remove(lockerId);
+    refreshHolds();
+    emit changed();
+    sendPendingReviewClears();
+}
+
+void CommandTracker::sendPendingReviewClears()
+{
+    if (!server->isListening())
+        return;
+    QList<LockerCommand> commands;
+    if (!repository->readPendingReviewClears(commands))
+        return;
+    for (const auto &command : commands) {
+        const QUuid session = server->deviceSession(command.cabinetId);
+        if (session.isNull())
+            continue;
+        server->sendCommand(command.cabinetId, session, QUuid(command.id),
+            {{"action", command.action}, {"purpose", "maintenance"},
+             {"locker_id", command.lockerId}, {"params", QJsonObject{}}});
+    }
 }
 
 void CommandTracker::publish(const LockerCommand &command, const QString &text)

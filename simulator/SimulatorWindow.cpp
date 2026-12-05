@@ -28,6 +28,9 @@ SimulatorWindow::SimulatorWindow(const QString &snapshotPath)
         auto *device = new CabinetSession(item.id, item.name, this);
         device->setLockers(item.lockers);
         const int index = devices.size();
+        device->setExpiryWriter([this, index](int locker, bool jammed, QString &error) {
+            return store.expireDoor(index, locker, jammed, error);
+        });
         device->setDoorWriter([this, index](int locker, const QString &doorValue,
                                             const QString &request, const QString &purpose, QString &error) {
             return store.saveCommandDoor(index, locker, doorValue, request, purpose, error);
@@ -62,14 +65,28 @@ SimulatorWindow::SimulatorWindow(const QString &snapshotPath)
     });
     connect(testMode, &QCheckBox::toggled, this, [this](bool enabled) {
         if (!enabled) {
-            for (auto *device : devices)
+            const QSignalBlocker blocker(shortDoorTimeout);
+            shortDoorTimeout->setChecked(false);
+            for (auto *device : devices) {
                 device->setHeartbeatPaused(false);
+                device->resetDoorTests();
+            }
         }
         updateControls();
     });
     connect(pauseHeartbeat, &QCheckBox::toggled, this, [this](bool paused) {
         if (testMode->isChecked() && cabinet->currentIndex() >= 0)
             devices.at(cabinet->currentIndex())->setHeartbeatPaused(paused);
+    });
+    connect(shortDoorTimeout, &QCheckBox::toggled, this, [this](bool enabled) {
+        for (auto *device : devices)
+            device->setShortDoorTimeout(enabled);
+        updateControls();
+    });
+    connect(jamDoor, &QCheckBox::toggled, this, [this](bool enabled) {
+        const int index = cabinet->currentIndex();
+        if (testMode->isChecked() && index >= 0)
+            devices.at(index)->setDoorJammed(table->currentRow(), enabled);
     });
     connect(apply, &QPushButton::clicked, this, &SimulatorWindow::applyState);
     connect(putParcel, &QPushButton::clicked, this, [this] { applyParcelAction(ParcelAction::Put); });
@@ -172,6 +189,18 @@ void SimulatorWindow::buildUi()
     pauseHeartbeat->setObjectName(QStringLiteral("pauseHeartbeat"));
     form->addRow(testMode);
     form->addRow(pauseHeartbeat);
+    shortDoorTimeout = new QCheckBox(tr("新开门限时 %1 秒").arg(DoorTiming::TestAutoCloseMs / 1000), editor);
+    shortDoorTimeout->setObjectName(QStringLiteral("shortDoorTimeout"));
+    shortDoorTimeout->setToolTip(tr("仅对随后开启的柜门生效。请在维护开门或存取件之前设置。"));
+    jamDoor = new QCheckBox(tr("当前格口模拟卡门"), editor);
+    jamDoor->setObjectName(QStringLiteral("jamCurrentDoor"));
+    jamDoor->setToolTip(tr("仅对模拟器中选中的格口生效。开门限时到达后触发故障。"));
+    doorTimeoutNotice = new QLabel(editor);
+    doorTimeoutNotice->setObjectName(QStringLiteral("doorTimeoutNotice"));
+    doorTimeoutNotice->setWordWrap(true);
+    form->addRow(shortDoorTimeout);
+    form->addRow(doorTimeoutNotice);
+    form->addRow(jamDoor);
     door = new QComboBox(editor);
     door->setObjectName(QStringLiteral("testDoor"));
     door->addItem(tr("关闭"), QStringLiteral("CLOSED"));
@@ -257,6 +286,12 @@ void SimulatorWindow::updateControls()
     reset->setEnabled(active == 0 && store.canReset());
     const bool registered = selected && selected->isRegistered();
     const int row = table->currentRow();
+    shortDoorTimeout->setEnabled(testing);
+    const int timeout = testing && shortDoorTimeout->isChecked() ? DoorTiming::TestAutoCloseMs : DoorTiming::AutoCloseMs;
+    doorTimeoutNotice->setText(tr("新开门自动关闭：%1 秒").arg(timeout / 1000));
+    const QSignalBlocker jamBlocker(jamDoor);
+    jamDoor->setChecked(selected && selected->isDoorJammed(row));
+    jamDoor->setEnabled(testing && selected && row >= 0);
     putParcel->setEnabled(registered && store.canApplyParcelAction(index, row, ParcelAction::Put));
     takeParcel->setEnabled(registered && store.canApplyParcelAction(index, row, ParcelAction::Take));
     closeDepositDoor->setEnabled(registered && store.canApplyParcelAction(index, row, ParcelAction::Close));

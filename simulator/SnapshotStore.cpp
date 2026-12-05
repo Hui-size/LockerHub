@@ -189,10 +189,36 @@ bool SnapshotStore::saveCommandDoor(int cabinet, int locker, const QString &door
     auto row = current.at(cabinet).lockers.at(locker).toObject();
     row.insert("door", door);
     row.insert("active_request_id", requestId);
+    if (purpose == "clear_locker")
+        row.insert("occupancy", QStringLiteral("EMPTY"));
     if (purpose == "deposit" || purpose == "pickup")
         row.insert("active_purpose", purpose);
     else
         row.remove("active_purpose");
+    return writeLocker(cabinet, locker, row, error);
+}
+
+bool SnapshotStore::expireDoor(int cabinet, int locker, bool jammed, QString &error)
+{
+    if (!isReady() || cabinet < 0 || cabinet >= current.size() ||
+        locker < 0 || locker >= current.at(cabinet).lockers.size()) {
+        error = label("模拟快照或格口不可用。");
+        return false;
+    }
+
+    auto row = current.at(cabinet).lockers.at(locker).toObject();
+    if (row.value("door").toString() != "OPEN" || row.value("health").toString() != "NORMAL") {
+        error = label("当前门状态不允许自动关门。");
+        return false;
+    }
+
+    // 自动关门从不改变占用传感器，也不改写关联的业务 UUID。
+    if (jammed) {
+        row.insert("health", QStringLiteral("FAULT"));
+    } else {
+        row.insert("door", QStringLiteral("CLOSED"));
+        row.remove("active_purpose");
+    }
     return writeLocker(cabinet, locker, row, error);
 }
 

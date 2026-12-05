@@ -80,3 +80,13 @@ ACK 默认等待 3 秒，成功 ACK 之后默认等待门状态 5 秒。任一�
 ## 取件办结状态
 
 主端验证取件码并锁定包裹后，发送 purpose=pickup 的 open_door。模拟器仅对关闭、占用、健康的格口执行。取出后上报 OPEN + EMPTY，关闭后上报 CLOSED 及当前占用，两次 state 都沿用取件开门的 active_request_id。主端依据同一会话、格口、请求 UUID 的 CLOSED + EMPTY + NORMAL 办结。取件码的验证和失效由主端处理，报文只携带业务关联。
+
+## 柜门超时与自动关闭
+
+模拟器按格口独立计时，默认限时 90 秒。测试模式可将随后开启格口的限时缩短到 3 秒，并为选中格口模拟卡门。超时后先保存格口状态，再发送 `state` 和 `event`。自动关门保持当前占用，状态为 `CLOSED`，事件 `code` 为 `door_auto_closed`，级别为 `INFO`。卡门保持 `OPEN` 并上报 `FAULT`，事件 `code` 为 `door_close_timeout`，级别为 `WARN`。
+
+两个事件均携带 `locker_id`，`related_request_id` 沿用开门的请求 UUID，没有关联请求时使用 JSON `null`。对应的 `state` 保留 `active_request_id`。主端仍通过关联的实时状态核对业务结果，超时或卡门事件用于告警。主端收到同步的开门状态后独立计时 91 秒，含 1 秒上报余量，收到在线格口的正常关闭状态后确认恢复。
+
+## 待核对包裹移除后的格口清空
+
+主端通过 `command` 发送 `action=clear_locker`、`purpose=maintenance` 和明确的 `locker_id`。模拟器保存 `CLOSED + EMPTY`，保留已有健康状态，使用指令 UUID 作为 `active_request_id` 回报状态。主端只在收到匹配柜机、会话、格口和指令 UUID 的关闭、空闲状态后解除清空预留。离线或未收到匹配上报时，主端保留清空记录并以同一 UUID 重试。模拟器回复已成功的重复指令时会重新上报当前状态。

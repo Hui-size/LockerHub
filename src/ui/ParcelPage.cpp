@@ -165,12 +165,12 @@ void ParcelPage::refreshResult()
 {
     if (!currentLocker.isEmpty()) {
         const auto status = service->operationStatus(currentLocker, currentOperation);
-        if (!status.isEmpty())
-            result->setText(tr("包裹 %1 · 格口 %2\n%3").arg(currentParcel, currentLocker, status));
+        result->setText(tr("包裹 %1 · 格口 %2\n%3").arg(currentParcel, currentLocker,
+            status.isEmpty() ? tr("当前操作已结束。") : status));
     }
     if (!pickupLocker.isEmpty()) {
         const auto status = service->operationStatus(pickupLocker, pickupOperation);
-        if (!status.isEmpty())
-            pickupResult->setText(tr("格口 %1\n%2").arg(pickupLocker, status));
+        pickupResult->setText(tr("格口 %1\n%2").arg(pickupLocker,
+            status.isEmpty() ? tr("当前操作已结束。") : status));
     }
 }

@@ -32,6 +32,13 @@ struct ParcelRecord
     QDateTime createdAt;
 };
 
+struct ParcelReview
+{
+    QString parcelId;
+    QString cabinetId;
+    QString lockerId;
+};
+
 struct OperationRecord
 {
     Operation operation;
@@ -135,6 +142,10 @@ public:
     bool completeDeposit(const LockerCommand &command, const QDateTime &now, DepositReceipt &out);
     bool countPendingReview(int &count);
     bool countParcelsForReview(int &count);
+    bool readParcelsForReview(QList<ParcelReview> &out);
+    bool discardReviewParcel(const ParcelReview &entry, const QDateTime &now, QString &operationId);
+    bool readPendingReviewClears(QList<LockerCommand> &out);
+    bool confirmReviewClear(const LockerCommand &command, bool &confirmed);
     bool readAllocationHolds(QSet<QString> &out);
     bool reconcileEmptyStoredParcels(const QString &cabinetId, const QStringList &emptyLockers,
                                      const QDateTime &now);

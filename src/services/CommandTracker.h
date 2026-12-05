@@ -24,6 +24,7 @@ public:
                            CommandPurpose purpose);
     QString status(const QString &lockerId, const QString &operationId = {}) const;
     int awaitingAck() const;
+    void reviewCleared(const QString &lockerId, const QString &operationId);
 
 signals:
     void changed();
@@ -47,6 +48,7 @@ private:
     void observeParcelClose(const LockerCommand &command, const QJsonObject &state);
     void finish(const QString &lockerId, OperationState result, const QString &text, bool receivedAck = false);
     void refreshHolds();
+    void sendPendingReviewClears();
     void publish(const LockerCommand &command, const QString &text);
 
     TcpServer *server;
@@ -55,6 +57,7 @@ private:
     const int ackTimeoutMs;
     const int stateTimeoutMs;
     QTimer timer;
+    QTimer reviewRetry;
     QHash<QString, Pending> pending;
     QHash<QString, QPair<QString, QString>> statuses;
 };
