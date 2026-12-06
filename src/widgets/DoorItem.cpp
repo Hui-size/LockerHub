@@ -96,11 +96,14 @@ void DoorItem::paintFace(QPainter *painter, const QRectF &door) const
 {
     QLinearGradient enamel(0, door.top(), 0, door.bottom());
     enamel.setColorAt(0, selected ? QColor("#F0FDFA") : QColor("#F8FAFC"));
-    enamel.setColorAt(1, selected ? QColor("#CDEFE9") : QColor("#DCE5EE"));
+    enamel.setColorAt(0.54, selected ? QColor("#E4F7F3") : QColor("#EDF2F6"));
+    enamel.setColorAt(1, selected ? QColor("#CDEFE9") : QColor("#CEDAE5"));
     const QColor border = selected || hovered ? QColor("#0F766E") : QColor("#A1AEBC");
     painter->setPen(QPen(border, selected || hovered ? 2.4 : 1.1));
     painter->setBrush(enamel);
     painter->drawRoundedRect(door, 6, 6);
+    painter->setPen(QPen(QColor("#FFFFFF"), 1));
+    painter->drawLine(door.topLeft() + QPointF(8, 3), door.topRight() + QPointF(-8, 3));
 
     QFont numberFont(QStringLiteral("Consolas"));
     numberFont.setPixelSize(27);

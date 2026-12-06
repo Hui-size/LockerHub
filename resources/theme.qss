@@ -228,6 +228,14 @@ QLabel#campusLegend {
     padding: 8px 16px;
 }
 
+QGraphicsView#campusMapView, QGraphicsView#cabinetView {
+    border: 2px solid transparent;
+}
+
+QGraphicsView#campusMapView:focus, QGraphicsView#cabinetView:focus {
+    border-color: #0F766E;
+}
+
 QPushButton[campusPin="true"] {
     background: #FFFFFF;
     color: #142B40;
@@ -238,12 +246,12 @@ QPushButton[campusPin="true"] {
 }
 
 QPushButton[campusPin="true"]:checked {
-    background: #DBF2EE;
-    color: #0F5954;
-    border-color: #0F766E;
+    background: #0F5954;
+    color: #FFFFFF;
+    border-color: #0B4A46;
 }
 
-QPushButton[campusPin="true"]:hover, QPushButton[campusPin="true"]:focus {
+QPushButton[campusPin="true"]:hover:!checked {
     border-color: #0F766E;
     background: #C6ECE4;
 }

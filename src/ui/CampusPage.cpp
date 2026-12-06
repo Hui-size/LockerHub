@@ -9,6 +9,8 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QVBoxLayout>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <algorithm>
 
 CampusPage::CampusPage(CabinetSelection *selection, LockerService *service, QWidget *parent)
@@ -49,15 +51,21 @@ CampusPage::CampusPage(CabinetSelection *selection, LockerService *service, QWid
     mapLayout->addWidget(map, 1);
     auto *legend = new QLabel(tr("选择图钉查看柜机状态"), mapPanel);
     legend->setObjectName(QStringLiteral("campusLegend"));
+    legend->setText(tr("点击图钉，或按 Tab 进入地图后用方向键选柜、回车进入柜机。"));
+    legend->setWordWrap(true);
     mapLayout->addWidget(legend);
     body->addWidget(mapPanel, 7);
 
     auto *detail = new QFrame(this);
     detail->setObjectName(QStringLiteral("cabinetDetailPanel"));
-    detail->setMinimumWidth(250);
+    auto *detailScroll = new QScrollArea(this);
+    detailScroll->setFrameShape(QFrame::NoFrame);
+    detailScroll->setWidgetResizable(true);
+    detailScroll->setMinimumWidth(250);
+    detailScroll->setWidget(detail);
     auto *summary = new QVBoxLayout(detail);
-    summary->setContentsMargins(24, 24, 24, 24);
-    summary->setSpacing(16);
+    summary->setContentsMargins(16, 14, 16, 14);
+    summary->setSpacing(10);
     auto *summaryTitle = new QLabel(tr("柜机状态"), detail);
     summaryTitle->setObjectName(QStringLiteral("detailTitle"));
     summary->addWidget(summaryTitle);
@@ -67,10 +75,12 @@ CampusPage::CampusPage(CabinetSelection *selection, LockerService *service, QWid
     summary->addWidget(cabinetId);
     location = new QLabel(detail);
     location->setObjectName(QStringLiteral("mapCabinetLocation"));
+    location->setWordWrap(true);
     summary->addWidget(location);
 
     auto *form = new QFormLayout;
-    form->setSpacing(12);
+    form->setSpacing(8);
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     slotCount = new QLabel(detail);
     slotCount->setObjectName(QStringLiteral("mapLockerCount"));
     form->addRow(tr("格口数量"), slotCount);
@@ -87,7 +97,6 @@ CampusPage::CampusPage(CabinetSelection *selection, LockerService *service, QWid
     form->addRow(tr("可用格口"), available);
     form->addRow(tr("故障格口"), faultCount);
     form->addRow(tr("最近上报"), reported);
-    form->addRow(tr("告警"), new QLabel(tr("未接入"), detail));
     summary->addLayout(form);
     summary->addStretch();
 
@@ -95,13 +104,17 @@ CampusPage::CampusPage(CabinetSelection *selection, LockerService *service, QWid
     enter->setObjectName(QStringLiteral("enterCabinetButton"));
     enter->setEnabled(selection->current() != nullptr);
     summary->addWidget(enter);
-    body->addWidget(detail, 3);
+    body->addWidget(detailScroll, 3);
     page->addLayout(body, 1);
 
     connect(zoomIn, &QPushButton::clicked, map, [map] { map->zoomBy(1.25); });
     connect(zoomOut, &QPushButton::clicked, map, [map] { map->zoomBy(0.8); });
     connect(reset, &QPushButton::clicked, map, &CampusMapView::resetView);
     connect(selection, &CabinetSelection::changed, this, &CampusPage::updateSummary);
+    connect(selection, &CabinetSelection::changed, detailScroll, [detailScroll] {
+        detailScroll->verticalScrollBar()->setValue(0);
+    });
+    connect(map, &CampusMapView::enterRequested, enter, &QPushButton::click);
     connect(service, &LockerService::cabinetChanged, this, [this](int index) {
         if (index == this->selection->currentIndex()) {
             updateSummary();

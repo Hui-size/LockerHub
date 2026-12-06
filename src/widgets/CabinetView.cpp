@@ -35,7 +35,8 @@ QGraphicsSimpleTextItem *drawCabinet(QGraphicsScene &scene)
     steel.setColorAt(0, QColor("#354C61"));
     steel.setColorAt(1, QColor("#162C40"));
     addRoundedRect(scene, QRectF(14, 14, 795, 445), 14, steel, QPen(QColor("#142B40"), 2));
-    addRoundedRect(scene, QRectF(24, 25, 775, 411), 8, QColor("#253C51"));
+    addRoundedRect(scene, QRectF(24, 25, 775, 419), 8, QColor("#253C51"));
+    addRoundedRect(scene, QRectF(25, 429, 773, 11), 3, QColor("#203547"));
     addRoundedRect(scene, QRectF(25, 49, 773, 5), 2, QColor("#536B7E"));
     addRoundedRect(scene, QRectF(386, 63, 227, 368), 8, QColor("#344C5E"));
 
@@ -59,7 +60,7 @@ QWidget *buildTouchPanel(CabinetView *view)
     layout->setContentsMargins(16, 20, 16, 20);
     layout->setSpacing(8);
 
-    auto *title = new QLabel(QObject::tr("模拟触屏"), panel);
+    auto *title = new QLabel(QObject::tr("存取件"), panel);
     title->setObjectName(QStringLiteral("touchTitle"));
     layout->addWidget(title);
     layout->addStretch();
@@ -97,7 +98,7 @@ CabinetView::CabinetView(QWidget *parent)
     setScene(cabinetScene);
     cabinetLabel = drawCabinet(*cabinetScene);
     auto *screen = cabinetScene->addWidget(buildTouchPanel(this));
-    screen->setPos(397, 126);
+    screen->setPos(397, 130);
 }
 
 void CabinetView::setCabinet(const Cabinet &cabinet)

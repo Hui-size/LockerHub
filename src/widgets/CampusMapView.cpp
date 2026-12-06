@@ -1,4 +1,5 @@
 #include "CampusMapView.h"
+#include <QKeyEvent>
 #include "../ui/CabinetSelection.h"
 #include "../services/LockerService.h"
 
@@ -108,7 +109,8 @@ void drawCampus(QGraphicsScene &scene)
 
 QIcon pinIcon(const QColor &color)
 {
-    QPixmap pixmap(18, 22);
+    QPixmap pixmap(36, 44);
+    pixmap.setDevicePixelRatio(2);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
@@ -128,10 +130,12 @@ QIcon pinIcon(const QColor &color)
 } // namespace
 
 CampusMapView::CampusMapView(CabinetSelection *selection, LockerService *service, QWidget *parent)
-    : QGraphicsView(parent)
+    : QGraphicsView(parent), selection(selection)
 {
     setObjectName(QStringLiteral("campusMapView"));
     setAccessibleName(tr("虚构校园示意图"));
+    setAccessibleDescription(tr("用方向键切换柜机，回车进入。"));
+    setFocusPolicy(Qt::StrongFocus);
     setFrameShape(QFrame::NoFrame);
     setBackgroundBrush(QColor("#EAF0E5"));
     setRenderHint(QPainter::Antialiasing);
@@ -153,9 +157,10 @@ CampusMapView::CampusMapView(CabinetSelection *selection, LockerService *service
         pin->setAccessibleName(tr("%1 %2").arg(cabinet.id, cabinet.location));
         pin->setToolTip(tr("%1 · %2 · 状态未知").arg(cabinet.id, cabinet.location));
         pin->setCheckable(true);
+        pin->setFocusPolicy(Qt::NoFocus);
         pin->setCursor(Qt::PointingHandCursor);
         pin->setIconSize(QSize(18, 22));
-        pin->setFixedSize(136, 36);
+        pin->setFixedSize(144, 40);
         pins->addButton(pin, index);
 
         auto *proxy = map->addWidget(pin);
@@ -200,7 +205,10 @@ CampusMapView::CampusMapView(CabinetSelection *selection, LockerService *service
             pin->setChecked(true);
         }
     };
-    connect(pins, &QButtonGroup::idClicked, selection, &CabinetSelection::select);
+    connect(pins, &QButtonGroup::idClicked, this, [this](int index) {
+        setFocus(Qt::MouseFocusReason);
+        this->selection->select(index);
+    });
     connect(selection, &CabinetSelection::changed, this, highlight);
     highlight(selection->currentIndex());
 }
@@ -215,6 +223,38 @@ void CampusMapView::showEvent(QShowEvent *event)
 {
     QGraphicsView::showEvent(event);
     fitMap();
+}
+
+void CampusMapView::keyPressEvent(QKeyEvent *event)
+{
+    const auto &cabinets = selection->cabinets();
+    const int index = selection->currentIndex();
+    if (!cabinets.isEmpty()) {
+        int step = 0;
+        switch (event->key()) {
+        case Qt::Key_Left:
+        case Qt::Key_Up: step = -1; break;
+        case Qt::Key_Right:
+        case Qt::Key_Down: step = 1; break;
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+        case Qt::Key_Space:
+            if (index >= 0)
+                emit enterRequested();
+            event->accept();
+            return;
+        default:
+            QGraphicsView::keyPressEvent(event);
+            return;
+        }
+        const int next = index < 0 ? 0 : (index + step + cabinets.size()) % cabinets.size();
+        selection->select(next);
+        const QPointF position = cabinets.at(next).mapPosition;
+        ensureVisible(QRectF(position - QPointF(72, 52), QSizeF(144, 76)), 12, 12);
+        event->accept();
+        return;
+    }
+    QGraphicsView::keyPressEvent(event);
 }
 
 void CampusMapView::zoomBy(qreal factor)

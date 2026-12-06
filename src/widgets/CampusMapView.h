@@ -16,13 +16,18 @@ public:
     void zoomBy(qreal factor);
     void resetView();
 
+signals:
+    void enterRequested();
+
 protected:
     void resizeEvent(QResizeEvent *event) override;
     void showEvent(QShowEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
 
 private:
     void fitMap();
 
+    CabinetSelection *selection;
     qreal zoom = 1.0;
 };
 

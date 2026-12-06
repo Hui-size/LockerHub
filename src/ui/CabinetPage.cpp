@@ -20,6 +20,8 @@
 #include <QStackedWidget>
 #include <QTableView>
 #include <QVBoxLayout>
+#include <QScrollArea>
+#include <QScrollBar>
 
 namespace {
 
@@ -66,7 +68,8 @@ CabinetPage::CabinetPage(CabinetSelection *selection, LockerService *service,
     auto *header = new QHBoxLayout;
     header->setSpacing(16);
     title = namedLabel({}, QStringLiteral("cabinetTitle"), this);
-    header->addWidget(title);
+    title->setWordWrap(true);
+    header->addWidget(title, 1);
     connection = namedLabel({}, QStringLiteral("previewBadge"), this);
     header->addWidget(connection);
     chooser = new QComboBox(this);
@@ -77,8 +80,7 @@ CabinetPage::CabinetPage(CabinetSelection *selection, LockerService *service,
         chooser->addItem(cabinet.id);
     }
     header->addWidget(chooser);
-    header->addStretch();
-    header->addWidget(createLegend(this));
+
     auto *preview = new QPushButton(tr("动画组件预览…"), this);
     preview->setObjectName(QStringLiteral("doorPreviewButton"));
     header->addWidget(preview);
@@ -89,6 +91,7 @@ CabinetPage::CabinetPage(CabinetSelection *selection, LockerService *service,
         dialog->show();
     });
     page->addLayout(header);
+    page->addWidget(createLegend(this));
 
     auto *body = new QHBoxLayout;
     body->setSpacing(16);
@@ -97,13 +100,22 @@ CabinetPage::CabinetPage(CabinetSelection *selection, LockerService *service,
 
     auto *detailPanel = new QFrame(this);
     detailPanel->setObjectName(QStringLiteral("cabinetDetailPanel"));
-    detailPanel->setMinimumWidth(250);
-    body->addWidget(detailPanel, 3);
+    auto *detailScroll = new QScrollArea(this);
+    detailScroll->setObjectName(QStringLiteral("lockerDetailScroll"));
+    detailScroll->setAccessibleName(tr("格口详情"));
+    detailScroll->setFrameShape(QFrame::NoFrame);
+    detailScroll->setWidgetResizable(true);
+    detailScroll->setMinimumWidth(270);
+    detailScroll->setWidget(detailPanel);
+    body->addWidget(detailScroll, 3);
+    connect(selection, &CabinetSelection::changed, detailScroll, [detailScroll] {
+        detailScroll->verticalScrollBar()->setValue(0);
+    });
     page->addLayout(body, 1);
 
     auto *panel = new QVBoxLayout(detailPanel);
-    panel->setContentsMargins(24, 24, 24, 24);
-    panel->setSpacing(16);
+    panel->setContentsMargins(16, 14, 16, 14);
+    panel->setSpacing(10);
     panel->addWidget(namedLabel(tr("格口详情"), QStringLiteral("detailTitle"), detailPanel));
 
     details = new QStackedWidget(detailPanel);
@@ -174,15 +186,16 @@ QWidget *CabinetPage::createDetails(QWidget *parent)
     auto *content = new QWidget(parent);
     auto *layout = new QVBoxLayout(content);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(16);
+    layout->setSpacing(10);
 
     lockerId = namedLabel({}, QStringLiteral("detailLockerId"), content);
     layout->addWidget(lockerId);
 
     auto *form = new QFormLayout;
     form->setContentsMargins(0, 0, 0, 0);
-    form->setHorizontalSpacing(24);
-    form->setVerticalSpacing(12);
+    form->setHorizontalSpacing(12);
+    form->setVerticalSpacing(7);
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     sizeValue = namedLabel({}, QStringLiteral("detailSize"), content);
     occupancyValue = namedLabel({}, QStringLiteral("detailOccupancy"), content);
     doorValue = namedLabel({}, QStringLiteral("detailDoor"), content);
@@ -197,7 +210,6 @@ QWidget *CabinetPage::createDetails(QWidget *parent)
     form->addRow(tr("设备健康"), healthValue);
     form->addRow(tr("最近上报"), reportedValue);
     form->addRow(tr("历史缓存"), historyValue);
-    form->addRow(tr("当前包裹"), new QLabel(tr("未接入"), content));
     maintenanceStatus = namedLabel({}, QStringLiteral("maintenanceStatus"), content);
     maintenanceStatus->setTextFormat(Qt::PlainText);
     maintenanceStatus->setWordWrap(true);
