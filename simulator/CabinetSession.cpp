@@ -12,6 +12,7 @@ CabinetSession::CabinetSession(QString id, QString name, QObject *parent)
     uptime.start();
     socket.setReadBufferSize(MaxFrameBytes + 2);
     retry.setSingleShot(true);
+    retry.setTimerType(Qt::PreciseTimer);
     attemptTimeout.setSingleShot(true);
     heartbeat.setInterval(3000);
 
@@ -70,10 +71,11 @@ void CabinetSession::stop()
 
 void CabinetSession::beginConnection()
 {
-    if (!requested)
+    if (!requested || socket.state() != QAbstractSocket::UnconnectedState)
         return;
     // 每次连接都启动新的会话并清空上一连接的半包和序号。
     decoder = FrameDecoder{};
+    replies.clear();
     sessionId = QUuid::createUuid();
     nextSequence = 1;
     lastIncoming = 0;
@@ -139,12 +141,13 @@ void CabinetSession::handleRegistration(const Message &message)
 
     registered = true;
     attemptTimeout.stop();
-    retrySeconds = 1;
-    report(tr("已注册"));
     if (send(Type::Snapshot, snapshotPayload())) {
         sendHeartbeat();
-        if (registered)
+        if (registered) {
+            retrySeconds = 1;
+            report(tr("已注册"));
             heartbeat.start();
+        }
     }
 }
 

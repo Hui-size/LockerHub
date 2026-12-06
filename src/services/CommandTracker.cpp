@@ -311,7 +311,7 @@ void CommandTracker::sendPendingReviewClears()
         return;
     for (const auto &command : commands) {
         const QUuid session = server->deviceSession(command.cabinetId);
-        if (session.isNull())
+        if (!server->canControl(command.cabinetId, session))
             continue;
         server->sendCommand(command.cabinetId, session, QUuid(command.id),
             {{"action", command.action}, {"purpose", "maintenance"},

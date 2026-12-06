@@ -3,6 +3,7 @@
 #include "FrameDecoder.h"
 
 #include <QHash>
+#include <QQueue>
 #include <QTcpServer>
 
 class QTcpSocket;
@@ -20,6 +21,8 @@ public:
     void stop();
     void disconnectDevice(const QString &deviceId, const QUuid &sessionId);
     QUuid deviceSession(const QString &deviceId) const;
+    bool canControl(const QString &deviceId, const QUuid &sessionId) const;
+    void enableControl(const QString &deviceId, const QUuid &sessionId);
     bool sendCommand(const QString &deviceId, const QUuid &sessionId, const QUuid &requestId,
                      const QJsonObject &payload);
     bool isListening() const { return listener.isListening(); }
@@ -42,6 +45,7 @@ private:
         QUuid sessionId;
         qint64 lastSequence = 0;
         qint64 nextOutgoing = 2;
+        bool controlEnabled = false;
     };
 
     void acceptConnections();
@@ -53,5 +57,5 @@ private:
     QTcpServer listener;
     QHash<QTcpSocket *, Session> sessions;
     QHash<QString, QTcpSocket *> registered;
-    QHash<QString, QUuid> lastSession;
+    QHash<QString, QQueue<QUuid>> recentSessions;
 };

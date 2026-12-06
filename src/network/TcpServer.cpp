@@ -10,6 +10,7 @@ using namespace LockerProtocol;
 namespace {
 constexpr int MaxConnections = 16;
 constexpr int RegistrationDeadlineMs = 5000;
+constexpr int RecentSessionLimit = 64;
 }
 
 TcpServer::TcpServer(QObject *parent)
@@ -75,12 +76,25 @@ QUuid TcpServer::deviceSession(const QString &deviceId) const
     return it == sessions.cend() ? QUuid{} : it->sessionId;
 }
 
+bool TcpServer::canControl(const QString &deviceId, const QUuid &sessionId) const
+{
+    const auto it = sessions.constFind(registered.value(deviceId));
+    return it != sessions.cend() && it->sessionId == sessionId && it->controlEnabled;
+}
+
+void TcpServer::enableControl(const QString &deviceId, const QUuid &sessionId)
+{
+    auto it = sessions.find(registered.value(deviceId));
+    if (it != sessions.end() && it->sessionId == sessionId)
+        it->controlEnabled = true;
+}
+
 bool TcpServer::sendCommand(const QString &deviceId, const QUuid &sessionId, const QUuid &requestId,
                             const QJsonObject &payload)
 {
     auto *socket = registered.value(deviceId);
     auto it = sessions.find(socket);
-    if (it == sessions.end() || it->sessionId != sessionId ||
+    if (it == sessions.end() || it->sessionId != sessionId || !it->controlEnabled ||
         socket->state() != QAbstractSocket::ConnectedState)
         return false;
 
@@ -198,7 +212,7 @@ void TcpServer::registerDevice(QTcpSocket *socket, const Message &message)
         rejection = QStringLiteral("INVALID_SEQUENCE");
     else if (registered.contains(message.deviceId))
         rejection = QStringLiteral("DEVICE_BUSY");
-    else if (lastSession.value(message.deviceId) == message.sessionId)
+    else if (recentSessions.value(message.deviceId).contains(message.sessionId))
         rejection = QStringLiteral("SESSION_REUSED");
     emit frameObserved(false, message, rejection);
 
@@ -229,7 +243,10 @@ void TcpServer::registerDevice(QTcpSocket *socket, const Message &message)
     session.sessionId = message.sessionId;
     session.lastSequence = message.sequence;
     registered.insert(message.deviceId, socket);
-    lastSession.insert(message.deviceId, message.sessionId);
+    auto &history = recentSessions[message.deviceId];
+    if (history.size() == RecentSessionLimit)
+        history.dequeue();
+    history.enqueue(message.sessionId);
     emit deviceRegistered(message.deviceId, message.sessionId);
 }
 

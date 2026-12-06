@@ -34,11 +34,12 @@ private:
         QUuid session;
         QDeadlineTimer deadline;
         bool heartbeatSeen = false;
+        bool synchronized = false;
         std::optional<Snapshot> pending;
     };
 
     void receive(const LockerProtocol::Message &message);
-    void applySnapshot(int index, const Snapshot &snapshot);
+    void applySnapshot(int index, QUuid session, const Snapshot &snapshot);
     void expire(const QString &deviceId);
     int cabinetIndex(const QString &id) const;
 

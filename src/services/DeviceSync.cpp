@@ -55,7 +55,7 @@ DeviceSync::DeviceSync(TcpServer *server, LockerService *service, QObject *paren
     : QObject(parent), server(server), service(service)
 {
     connect(server, &TcpServer::deviceRegistered, this, [this](const QString &id, const QUuid &session) {
-        watches.insert(id, {session, QDeadlineTimer(HeartbeatTimeoutMs, Qt::PreciseTimer), false, std::nullopt});
+        watches.insert(id, {session, QDeadlineTimer(HeartbeatTimeoutMs, Qt::PreciseTimer), false, false, std::nullopt});
     });
     connect(server, &TcpServer::deviceDisconnected, this, [this](const QString &id, const QUuid &session) {
         const auto it = watches.find(id);
@@ -102,11 +102,12 @@ void DeviceSync::receive(const Message &message)
     if (index < 0)
         return;
     if (message.type == Type::Heartbeat) {
-        it->deadline.setRemainingTime(HeartbeatTimeoutMs, Qt::PreciseTimer);
+        if (it->synchronized)
+            it->deadline.setRemainingTime(HeartbeatTimeoutMs, Qt::PreciseTimer);
         it->heartbeatSeen = true;
         const auto pending = std::exchange(it->pending, std::nullopt);
         if (pending)
-            applySnapshot(index, *pending);
+            applySnapshot(index, it->session, *pending);
         return;
     }
 
@@ -124,11 +125,23 @@ void DeviceSync::receive(const Message &message)
         const Snapshot snapshot{*updates, now};
         // 收齐快照及首条心跳以后，才发布在线数据。
         if (it->heartbeatSeen)
-            applySnapshot(index, snapshot);
+            applySnapshot(index, it->session, snapshot);
         else
             it->pending = snapshot;
-    } else if (message.type == Type::State && cabinet->snapshotSynchronized) {
+    } else if (message.type == Type::State) {
         const auto update = readUpdate(message.payload);
+        if (!it->synchronized) {
+            if (update && it->pending) {
+                for (auto &entry : it->pending->updates) {
+                    if (entry.lockerId == update->lockerId) {
+                        entry = *update;
+                        it->pending->receivedAt = now;
+                        break;
+                    }
+                }
+            }
+            return;
+        }
         if (update && service->applyState(message.deviceId, *update, now)) {
             const QStringList empty = update->state.occupancy == OccupancyState::Empty
                 ? QStringList{update->lockerId} : QStringList{};
@@ -138,11 +151,19 @@ void DeviceSync::receive(const Message &message)
     }
 }
 
-void DeviceSync::applySnapshot(int index, const Snapshot &snapshot)
+void DeviceSync::applySnapshot(int index, QUuid session, const Snapshot &snapshot)
 {
     const auto id = service->cabinetAt(index)->id;
     if (!service->applySnapshot(id, snapshot.updates, snapshot.receivedAt))
         return;
+    auto watch = watches.find(id);
+    if (watch == watches.end() || watch->session != session)
+        return;
+    if (!watch->synchronized) {
+        watch->synchronized = true;
+        watch->deadline.setRemainingTime(HeartbeatTimeoutMs, Qt::PreciseTimer);
+        server->enableControl(id, session);
+    }
     emit snapshotApplied(id);
 
     QStringList empty;
