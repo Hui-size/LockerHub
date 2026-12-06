@@ -107,7 +107,7 @@ struct DepositReceipt
     QString code;
 };
 
-enum class ReviewDecision { Keep, Succeed, Fail };
+enum class ReviewDecision { Keep, Succeed, Fail, ReleaseMaintenance };
 
 struct UncertainOperation
 {

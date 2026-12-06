@@ -48,6 +48,9 @@ private:
     QPushButton *putParcel = nullptr;
     QPushButton *takeParcel = nullptr;
     QPushButton *closeDepositDoor = nullptr;
+    QPushButton *repeatFrame = nullptr;
+    QPushButton *invalidJson = nullptr;
+    QPushButton *dropConnection = nullptr;
     QCheckBox *testMode = nullptr;
     QCheckBox *pauseHeartbeat = nullptr;
     QCheckBox *shortDoorTimeout = nullptr;
@@ -55,5 +58,6 @@ private:
     QComboBox *door = nullptr;
     QComboBox *occupancy = nullptr;
     QComboBox *health = nullptr;
+    QComboBox *ackFault = nullptr;
     QPlainTextEdit *activity = nullptr;
 };

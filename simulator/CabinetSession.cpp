@@ -1,6 +1,7 @@
 #include "CabinetSession.h"
 
 #include <QCryptographicHash>
+#include <QHostAddress>
 #include <QJsonDocument>
 #include <utility>
 
@@ -15,6 +16,14 @@ CabinetSession::CabinetSession(QString id, QString name, QObject *parent)
     retry.setTimerType(Qt::PreciseTimer);
     attemptTimeout.setSingleShot(true);
     heartbeat.setInterval(3000);
+    delayedAck.setSingleShot(true);
+    delayedAck.setTimerType(Qt::PreciseTimer);
+    connect(&delayedAck, &QTimer::timeout, this, [this] {
+        const auto payload = std::exchange(delayedPayload, {});
+        const auto request = std::exchange(delayedRequest, {});
+        if (canInject() && !request.isNull())
+            send(Type::Ack, payload, request);
+    });
 
     connect(&retry, &QTimer::timeout, this, &CabinetSession::beginConnection);
     connect(&attemptTimeout, &QTimer::timeout, this, [this] {
@@ -65,6 +74,7 @@ void CabinetSession::stop()
     retry.stop();
     attemptTimeout.stop();
     heartbeat.stop();
+    clearAckFaults();
     socket.abort();
     report(tr("已断开"));
 }
@@ -90,6 +100,7 @@ void CabinetSession::scheduleRetry()
     heartbeat.stop();
     attemptTimeout.stop();
     registered = false;
+    clearAckFaults();
     if (!requested || retry.isActive())
         return;
 
@@ -153,7 +164,7 @@ void CabinetSession::handleRegistration(const Message &message)
 
 void CabinetSession::setHeartbeatPaused(bool paused)
 {
-    if (heartbeatPaused == paused)
+    if ((paused && !testMode) || heartbeatPaused == paused)
         return;
 
     heartbeatPaused = paused;
@@ -162,15 +173,80 @@ void CabinetSession::setHeartbeatPaused(bool paused)
         sendHeartbeat();
 }
 
-bool CabinetSession::publishLocker(int index)
+bool CabinetSession::publishLocker(int index, bool duplicate)
 {
-    if (!registered || index < 0 || index >= lockers.size())
+    if (!registered || (duplicate && !canInject()) || index < 0 || index >= lockers.size())
         return false;
 
     auto state = lockers.at(index).toObject();
     state.remove("size");
     state.remove("active_purpose");
-    return send(Type::State, state);
+    return send(Type::State, state, {}, duplicate);
+}
+
+bool CabinetSession::canInject() const
+{
+    return testMode && registered && socket.peerAddress().isLoopback();
+}
+
+void CabinetSession::setTestMode(bool enabled)
+{
+    if (testMode == enabled)
+        return;
+    testMode = enabled;
+    if (!enabled) {
+        clearAckFaults();
+        resetDoorTests();
+        setHeartbeatPaused(false);
+        if (registered && socket.peerAddress().isLoopback())
+            send(Type::Snapshot, snapshotPayload());
+    }
+}
+
+void CabinetSession::setAckFault(AckFault fault)
+{
+    if (canInject())
+        ackFault = fault;
+}
+
+void CabinetSession::clearAckFaults()
+{
+    delayedAck.stop();
+    delayedRequest = QUuid{};
+    delayedPayload = {};
+    ackFault = AckFault::None;
+}
+
+bool CabinetSession::sendMalformedTestFrame()
+{
+    if (!canInject())
+        return false;
+    const QByteArray invalid("{\n");
+    if (socket.write(invalid) != invalid.size())
+        return false;
+    emit activity(tr("%1 已发送固定的错误 JSON 测试帧").arg(id));
+    return true;
+}
+
+void CabinetSession::simulateDisconnect()
+{
+    if (!canInject())
+        return;
+    emit activity(tr("%1 已模拟连接中断，等待自动重连").arg(id));
+    socket.abort();
+    scheduleRetry();
+}
+
+void CabinetSession::publishHealthRecovery(int index)
+{
+    if (!canInject() || index < 0 || index >= lockers.size())
+        return;
+    const auto row = lockers.at(index).toObject();
+    if (row.value("health").toString() != "NORMAL")
+        return;
+    send(Type::Event, {{"event_id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                       {"locker_id", row.value("locker_id")}, {"code", "door_fault_cleared"},
+                       {"severity", "INFO"}, {"message", QStringLiteral("模拟格口健康状态恢复正常")}});
 }
 
 QJsonObject CabinetSession::snapshotPayload() const
@@ -203,12 +279,12 @@ void CabinetSession::setLockers(const QJsonArray &value)
 
 void CabinetSession::setShortDoorTimeout(bool enabled)
 {
-    doorTimeoutMs = enabled ? DoorTiming::TestAutoCloseMs : DoorTiming::AutoCloseMs;
+    doorTimeoutMs = enabled && testMode ? DoorTiming::TestAutoCloseMs : DoorTiming::AutoCloseMs;
 }
 
 void CabinetSession::setDoorJammed(int index, bool jammed)
 {
-    if (index < 0 || index >= lockers.size())
+    if ((jammed && !testMode) || index < 0 || index >= lockers.size())
         return;
     if (jammed)
         jammedDoors.insert(index);
@@ -422,7 +498,7 @@ void CabinetSession::handleCommand(const Message &message)
         (clear && prior != replies.cend() && prior->commandHash == digest))
         replies.insert(request, {digest, ack});
 
-    if (!send(Type::Ack, ack, request) || !error.isEmpty())
+    if (!sendCommandAck(action, ack, request) || !error.isEmpty())
         return;
     if (action == "request_snapshot") {
         send(Type::Snapshot, snapshotPayload(), request);
@@ -436,13 +512,33 @@ void CabinetSession::handleCommand(const Message &message)
     }
 }
 
-bool CabinetSession::send(Type type, const QJsonObject &payload, std::optional<QUuid> request)
+bool CabinetSession::sendCommandAck(const QString &action, const QJsonObject &payload, const QUuid &request)
+{
+    const bool doorCommand = action == "open_door" || action == "close_door";
+    if (!doorCommand || !canInject() || ackFault == AckFault::None ||
+        (ackFault == AckFault::Delay && delayedAck.isActive()))
+        return send(Type::Ack, payload, request);
+    const auto fault = std::exchange(ackFault, AckFault::None);
+    emit statusChanged();
+    if (fault == AckFault::Drop) {
+        emit activity(tr("%1 测试丢弃本次柜门命令的 ACK").arg(id));
+    } else {
+        delayedPayload = payload;
+        delayedRequest = request;
+        delayedAck.start(4000);
+        emit activity(tr("%1 测试延迟本次柜门命令的 ACK 4 秒").arg(id));
+    }
+    return true;
+}
+
+bool CabinetSession::send(Type type, const QJsonObject &payload, std::optional<QUuid> request, bool duplicate)
 {
     Error error;
     const Message envelope{type, id, sessionId, nextSequence, QDateTime::currentDateTimeUtc(),
                            request, payload};
     const auto bytes = encode(envelope, error);
-    if (bytes.isEmpty() || socket.write(bytes) != bytes.size()) {
+    const auto outgoing = duplicate ? bytes + bytes : bytes;
+    if (outgoing.isEmpty() || socket.write(outgoing) != outgoing.size()) {
         emit activity(tr("%1 发送失败：%2").arg(id, bytes.isEmpty() ? error.detail : socket.errorString()));
         socket.abort();
         scheduleRetry();
@@ -450,6 +546,8 @@ bool CabinetSession::send(Type type, const QJsonObject &payload, std::optional<Q
     }
 
     emit activity(tr("%1 已发送 %2 #%3").arg(id, typeName(type)).arg(nextSequence));
+    if (duplicate)
+        emit activity(tr("%1 已重发相同序号 #%2 的测试帧").arg(id).arg(nextSequence));
     ++nextSequence;
     return true;
 }

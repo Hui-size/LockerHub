@@ -825,6 +825,23 @@ bool LockerRepository::resolveUncertain(const UncertainOperation &entry, ReviewD
         if (decision == ReviewDecision::Keep)
             return appendAudit({entry.id, entry.cabinet, entry.locker, "MANUAL_REVIEW", "UNCERTAIN", now, auditDetail});
 
+        const bool unlock = decision == ReviewDecision::ReleaseMaintenance;
+        if (unlock) {
+            if (entry.kind != "MAINTENANCE" || !entry.parcel.isEmpty())
+                return fail(tr("只能解除待核对的维护操作"));
+            bool protectedLocker = false;
+            if (!queryRows("SELECT EXISTS(SELECT 1 FROM parcels WHERE locker_id=? "
+                           "AND status IN ('PENDING_DEPOSIT','STORED','PENDING_PICKUP','RECONCILE_REQUIRED')) "
+                           "OR EXISTS(SELECT 1 FROM command_records WHERE locker_id=? "
+                           "AND action='clear_locker' AND status='PENDING_CLEAR')",
+                           {entry.locker, entry.locker}, [&](const QSqlQuery &row) {
+                protectedLocker = row.value(0).toBool();
+            }))
+                return false;
+            if (protectedLocker)
+                return fail(tr("格口仍有包裹或待清空任务"));
+        }
+
         const bool success = decision == ReviewDecision::Succeed;
         if (entry.kind == "DEPOSIT") {
             if (success) {
@@ -848,11 +865,16 @@ bool LockerRepository::resolveUncertain(const UncertainOperation &entry, ReviewD
         }
 
         const auto result = success ? QStringLiteral("SUCCEEDED") : QStringLiteral("FAILED");
+        const auto commandUpdate = unlock
+            ? QStringLiteral("UPDATE command_records SET status=? WHERE request_id=? "
+                             "AND status IN ('SENT','ACKED','WAIT_CLOSE','UNCERTAIN')")
+            : QStringLiteral("UPDATE command_records SET status=? WHERE request_id=? AND status='UNCERTAIN'");
         return execute("UPDATE operations SET status=?,updated_at=?,deadline_at=NULL WHERE id=? AND status='UNCERTAIN'",
                        {result, writeTime(now), entry.id}, true)
-            && (entry.request.isEmpty() || execute("UPDATE command_records SET status=? WHERE request_id=? "
-                                                   "AND status='UNCERTAIN'", {result, entry.request}, true))
-            && appendAudit({entry.id, entry.cabinet, entry.locker, "MANUAL_REVIEW", result, now, auditDetail});
+            && (entry.request.isEmpty() || execute(commandUpdate, {result, entry.request}, !unlock))
+            && appendAudit({entry.id, entry.cabinet, entry.locker,
+                            unlock ? QStringLiteral("MANUAL_MAINTENANCE_UNLOCK") : QStringLiteral("MANUAL_REVIEW"),
+                            unlock ? QStringLiteral("RELEASED") : result, now, auditDetail});
     });
     if (saved)
         out = receipt;

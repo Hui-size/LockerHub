@@ -11,19 +11,22 @@
 class CommandTracker;
 class DeviceSync;
 class TcpServer;
+class LockerService;
 
 class OperationReviewService final : public QObject
 {
     Q_OBJECT
 
 public:
-    OperationReviewService(TcpServer *server, DeviceSync *sync, CommandTracker *commands,
+    OperationReviewService(TcpServer *server, DeviceSync *sync, CommandTracker *commands, LockerService *lockers,
                            LockerRepository *repository, QObject *parent = nullptr);
     bool records(QList<UncertainOperation> &out, QString &error);
     bool requestSnapshot(const QString &cabinet, QString &error);
     bool evidence(const UncertainOperation &entry, ReviewDecision &decision, QString &description) const;
     bool apply(const UncertainOperation &entry, ReviewDecision decision, const QString &reason,
                DepositReceipt &receipt, QString &error);
+    bool canUnlockMaintenance(const UncertainOperation &entry, QString &description) const;
+    bool unlockMaintenance(const UncertainOperation &entry, const QString &reason, QString &error);
 
 signals:
     void changed();
@@ -45,6 +48,7 @@ private:
     };
 
     TcpServer *server;
+    LockerService *lockers;
     LockerRepository *repository;
     QHash<QString, Probe> probes;
     QTimer timer;

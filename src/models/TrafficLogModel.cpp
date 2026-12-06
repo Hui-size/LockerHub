@@ -62,7 +62,8 @@ QJsonObject safePayload(const Message &message)
     }
     case Type::Event: {
         auto payload = fields(source, {"locker_id", "event_id", "related_request_id"});
-        payload.insert("code", knownCode(source.value("code"), {"door_auto_closed", "door_close_timeout"}));
+        payload.insert("code", knownCode(source.value("code"), {"door_auto_closed", "door_close_timeout",
+                                                                "door_fault_cleared"}));
         payload.insert("severity", knownCode(source.value("severity"), {"INFO", "WARN", "ERROR"}));
         return payload;
     }

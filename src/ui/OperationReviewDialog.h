@@ -19,6 +19,7 @@ private:
     void reload();
     void updateSelection();
     void apply(ReviewDecision decision);
+    void unlockMaintenance();
     const UncertainOperation *selected() const;
 
     OperationReviewService *service;
@@ -26,6 +27,6 @@ private:
     QLabel *detail;
     QLabel *result;
     QLineEdit *reason;
-    QPushButton *refresh, *keep, *succeed, *fail;
+    QPushButton *refresh, *keep, *succeed, *fail, *unlock;
     QList<UncertainOperation> rows;
 };

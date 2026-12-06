@@ -148,7 +148,7 @@ void MainWindow::setupDatabase(const QString &filePath)
         return;
     }
 
-    operationReview = new OperationReviewService(tcpServer, sync, commands, repository.get(), this);
+    operationReview = new OperationReviewService(tcpServer, sync, commands, service, repository.get(), this);
     connect(operationReview, &OperationReviewService::settled, commands,
             [this](const QString &, const QString &locker, const QString &operation) {
         commands->reviewCleared(locker, operation);

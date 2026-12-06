@@ -2,18 +2,20 @@
 
 #include "CommandTracker.h"
 #include "DeviceSync.h"
+#include "LockerService.h"
 #include "../network/TcpServer.h"
 
 #include <QJsonArray>
 
-OperationReviewService::OperationReviewService(TcpServer *server, DeviceSync *sync, CommandTracker *commands,
+OperationReviewService::OperationReviewService(TcpServer *server, DeviceSync *sync, CommandTracker *commands, LockerService *lockers,
                                                LockerRepository *repository, QObject *parent)
-    : QObject(parent), server(server), repository(repository)
+    : QObject(parent), server(server), lockers(lockers), repository(repository)
 {
     connect(commands, &CommandTracker::changed, this, [this] {
         requestOutstanding();
         emit changed();
     });
+    connect(lockers, &LockerService::cabinetChanged, this, [this] { emit changed(); });
     connect(sync, &DeviceSync::snapshotApplied, this, &OperationReviewService::requestOutstanding);
     connect(sync, &DeviceSync::snapshotReportApplied, this, &OperationReviewService::receiveSnapshot);
     connect(sync, &DeviceSync::lockerReportApplied, this, [this](const LockerProtocol::Message &message) {
@@ -190,6 +192,59 @@ bool OperationReviewService::apply(const UncertainOperation &entry, ReviewDecisi
     }
     if (decision != ReviewDecision::Keep)
         emit settled(entry.cabinet, entry.locker, entry.id);
+    emit changed();
+    return true;
+}
+
+bool OperationReviewService::canUnlockMaintenance(const UncertainOperation &entry, QString &description) const
+{
+    if (entry.kind != "MAINTENANCE" || !entry.parcel.isEmpty()) {
+        description = tr("此操作不属于待核对的维护锁定。");
+        return false;
+    }
+    for (const auto &cabinet : lockers->cabinets()) {
+        if (cabinet.id != entry.cabinet)
+            continue;
+        for (const auto &locker : cabinet.lockers) {
+            if (locker.id != entry.locker)
+                continue;
+            if (cabinet.connection == ConnectionState::Online && cabinet.snapshotSynchronized) {
+                if (locker.state.door == DoorState::Open || locker.state.occupancy == OccupancyState::Occupied) {
+                    description = tr("设备报告柜门开启或格口占用，请先现场关门并清空。");
+                    return false;
+                }
+                if (locker.state.door == DoorState::Closed && locker.state.occupancy == OccupancyState::Empty) {
+                    description = tr("在线设备报告柜门已关闭、格口为空。");
+                    return true;
+                }
+            }
+            description = tr("当前没有可验证的设备状态。请到现场确认柜门已关闭且格口为空。");
+            return true;
+        }
+    }
+    description = tr("未找到该操作对应的格口。");
+    return false;
+}
+
+bool OperationReviewService::unlockMaintenance(const UncertainOperation &entry, const QString &reason, QString &error)
+{
+    if (reason.trimmed().isEmpty()) {
+        error = tr("请填写解除维护锁定的理由。");
+        return false;
+    }
+    QString evidence;
+    if (!canUnlockMaintenance(entry, evidence)) {
+        error = evidence;
+        return false;
+    }
+    const auto detail = tr("人工确认柜门已关闭、格口为空 | %1 | 理由：%2")
+        .arg(evidence, reason.trimmed().left(500));
+    DepositReceipt unused;
+    if (!repository->resolveUncertain(entry, ReviewDecision::ReleaseMaintenance, detail, unused)) {
+        error = repository->errorText();
+        return false;
+    }
+    emit settled(entry.cabinet, entry.locker, entry.id);
     emit changed();
     return true;
 }
