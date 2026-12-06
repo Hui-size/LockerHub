@@ -745,39 +745,114 @@ bool LockerRepository::completeDeposit(const LockerCommand &command, const QDate
         if (receipt.parcelId.isEmpty())
             return fail(tr("存件操作不在等待关门阶段"));
 
-        // 检查和生成处于同一个写事务，两个存件不会获得相同的有效码。
-        QList<QPair<QByteArray, QByteArray>> activeCodes;
-        if (!queryRows("SELECT code_salt,code_hash FROM parcels "
-                       "WHERE status IN ('STORED','PENDING_PICKUP','RECONCILE_REQUIRED') "
-                       "AND code_expires_at>? AND code_salt IS NOT NULL AND code_hash IS NOT NULL",
-                       {writeTime(now)}, [&](const QSqlQuery &row) {
-                           activeCodes.append({row.value(0).toByteArray(), row.value(1).toByteArray()});
-                       }))
-            return false;
-
-        auto *random = QRandomGenerator::system();
-        for (int attempt = 0; attempt < 100; ++attempt) {
-            const auto candidate = QString::number(random->bounded(1000000)).rightJustified(6, QLatin1Char('0'));
-            const bool used = std::any_of(activeCodes.cbegin(), activeCodes.cend(), [&](const auto &active) {
-                return equalHash(pickupHash(active.first, candidate), active.second);
-            });
-            if (!used) {
-                receipt.code = candidate;
-                break;
-            }
-        }
-        if (receipt.code.isEmpty())
-            return fail(tr("无法分配唯一取件码"));
-
-        quint32 saltWords[4];
-        random->fillRange(saltWords, 4);
-        const QByteArray salt(reinterpret_cast<const char *>(saltWords), sizeof saltWords);
-        const auto depositTime = writeTime(now);
-        const auto expires = writeTime(now.addSecs(72 * 60 * 60));
-        return execute("UPDATE parcels SET status='STORED',code_hash=?,code_salt=?,code_expires_at=?,deposited_at=? "
-                       "WHERE id=? AND status='PENDING_DEPOSIT'",
-                       {pickupHash(salt, receipt.code), salt, expires, depositTime, receipt.parcelId}, true)
+        return storeDeposit(receipt, now, QStringLiteral("PENDING_DEPOSIT"))
             && finishParcelOperation(command, now, "DEPOSIT_COMPLETED", tr("已核对柜门关闭且格口占用"));
+    });
+    if (saved)
+        out = receipt;
+    return saved;
+}
+
+bool LockerRepository::storeDeposit(DepositReceipt &receipt, const QDateTime &now, const QString &expectedState)
+{
+    // 调用方持有写事务，生成的有效取件码保持唯一。
+    QList<QPair<QByteArray, QByteArray>> activeCodes;
+    if (!queryRows("SELECT code_salt,code_hash FROM parcels "
+                   "WHERE status IN ('STORED','PENDING_PICKUP','RECONCILE_REQUIRED') "
+                   "AND code_expires_at>? AND code_salt IS NOT NULL AND code_hash IS NOT NULL",
+                   {writeTime(now)}, [&](const QSqlQuery &row) {
+                       activeCodes.append({row.value(0).toByteArray(), row.value(1).toByteArray()});
+                   }))
+        return false;
+
+    auto *random = QRandomGenerator::system();
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        const auto candidate = QString::number(random->bounded(1000000)).rightJustified(6, QLatin1Char('0'));
+        const bool used = std::any_of(activeCodes.cbegin(), activeCodes.cend(), [&](const auto &active) {
+            return equalHash(pickupHash(active.first, candidate), active.second);
+        });
+        if (!used) {
+            receipt.code = candidate;
+            break;
+        }
+    }
+    if (receipt.code.isEmpty())
+        return fail(tr("无法分配唯一取件码"));
+
+    quint32 saltWords[4];
+    random->fillRange(saltWords, 4);
+    const QByteArray salt(reinterpret_cast<const char *>(saltWords), sizeof saltWords);
+    const auto depositTime = writeTime(now);
+    const auto expires = writeTime(now.addSecs(72 * 60 * 60));
+    return execute("UPDATE parcels SET status='STORED',code_hash=?,code_salt=?,code_expires_at=?,deposited_at=? "
+                   "WHERE id=? AND status=?",
+                   {pickupHash(salt, receipt.code), salt, expires, depositTime, receipt.parcelId, expectedState}, true);
+}
+
+bool LockerRepository::readUncertainOperations(QList<UncertainOperation> &out)
+{
+    QList<UncertainOperation> rows;
+    if (!queryRows("SELECT o.id,l.cabinet_id,o.locker_id,o.parcel_id,o.kind,c.request_id,c.action,o.error,o.updated_at "
+                   "FROM operations o JOIN lockers l ON l.id=o.locker_id LEFT JOIN command_records c ON c.request_id=o.id "
+                   "WHERE o.status='UNCERTAIN' ORDER BY o.updated_at,o.id", {}, [&](const QSqlQuery &row) {
+        rows.append({row.value(0).toString(), row.value(1).toString(), row.value(2).toString(),
+                     row.value(3).toString(), row.value(4).toString(), row.value(5).toString(),
+                     row.value(6).toString(), row.value(7).toString(), readTime(row.value(8))});
+    }))
+        return false;
+    out = std::move(rows);
+    return true;
+}
+
+bool LockerRepository::resolveUncertain(const UncertainOperation &entry, ReviewDecision decision,
+                                        const QString &auditDetail, DepositReceipt &out)
+{
+    out = {};
+    const auto now = QDateTime::currentDateTimeUtc();
+    DepositReceipt receipt;
+    const bool saved = transaction([&] {
+        QList<UncertainOperation> rows;
+        if (!readUncertainOperations(rows))
+            return false;
+        const auto found = std::find_if(rows.cbegin(), rows.cend(), [&](const auto &row) {
+            return row.id == entry.id && row.cabinet == entry.cabinet && row.locker == entry.locker &&
+                row.parcel == entry.parcel && row.kind == entry.kind && row.request == entry.request &&
+                row.action == entry.action && row.updatedAt == entry.updatedAt;
+        });
+        if (found == rows.cend() || auditDetail.trimmed().isEmpty())
+            return fail(tr("待核对记录已变化，或缺少核对理由"));
+
+        if (decision == ReviewDecision::Keep)
+            return appendAudit({entry.id, entry.cabinet, entry.locker, "MANUAL_REVIEW", "UNCERTAIN", now, auditDetail});
+
+        const bool success = decision == ReviewDecision::Succeed;
+        if (entry.kind == "DEPOSIT") {
+            if (success) {
+                receipt.parcelId = entry.parcel;
+                if (!storeDeposit(receipt, now, QStringLiteral("RECONCILE_REQUIRED")))
+                    return false;
+            } else if (!updateParcelState(entry.parcel, ParcelState::ReconcileRequired, ParcelState::Cancelled)) {
+                return false;
+            }
+        } else if (entry.kind == "PICKUP") {
+            if (success) {
+                if (!execute("UPDATE parcels SET status='PICKED_UP',picked_at=?,code_hash=NULL,code_salt=NULL,"
+                             "code_expires_at=NULL WHERE id=? AND status='RECONCILE_REQUIRED'",
+                             {writeTime(now), entry.parcel}, true))
+                    return false;
+            } else if (!updateParcelState(entry.parcel, ParcelState::ReconcileRequired, ParcelState::Stored)) {
+                return false;
+            }
+        } else if (entry.kind != "MAINTENANCE") {
+            return fail(tr("未知操作类型，继续保留待核对"));
+        }
+
+        const auto result = success ? QStringLiteral("SUCCEEDED") : QStringLiteral("FAILED");
+        return execute("UPDATE operations SET status=?,updated_at=?,deadline_at=NULL WHERE id=? AND status='UNCERTAIN'",
+                       {result, writeTime(now), entry.id}, true)
+            && (entry.request.isEmpty() || execute("UPDATE command_records SET status=? WHERE request_id=? "
+                                                   "AND status='UNCERTAIN'", {result, entry.request}, true))
+            && appendAudit({entry.id, entry.cabinet, entry.locker, "MANUAL_REVIEW", result, now, auditDetail});
     });
     if (saved)
         out = receipt;

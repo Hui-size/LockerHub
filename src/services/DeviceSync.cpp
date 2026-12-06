@@ -124,10 +124,12 @@ void DeviceSync::receive(const Message &message)
 
         const Snapshot snapshot{*updates, now};
         // 收齐快照及首条心跳以后，才发布在线数据。
-        if (it->heartbeatSeen)
-            applySnapshot(index, it->session, snapshot);
-        else
+        if (it->heartbeatSeen) {
+            if (applySnapshot(index, it->session, snapshot))
+                emit snapshotReportApplied(message);
+        } else {
             it->pending = snapshot;
+        }
     } else if (message.type == Type::State) {
         const auto update = readUpdate(message.payload);
         if (!it->synchronized) {
@@ -151,14 +153,14 @@ void DeviceSync::receive(const Message &message)
     }
 }
 
-void DeviceSync::applySnapshot(int index, QUuid session, const Snapshot &snapshot)
+bool DeviceSync::applySnapshot(int index, QUuid session, const Snapshot &snapshot)
 {
     const auto id = service->cabinetAt(index)->id;
     if (!service->applySnapshot(id, snapshot.updates, snapshot.receivedAt))
-        return;
+        return false;
     auto watch = watches.find(id);
     if (watch == watches.end() || watch->session != session)
-        return;
+        return false;
     if (!watch->synchronized) {
         watch->synchronized = true;
         watch->deadline.setRemainingTime(HeartbeatTimeoutMs, Qt::PreciseTimer);
@@ -172,6 +174,7 @@ void DeviceSync::applySnapshot(int index, QUuid session, const Snapshot &snapsho
             empty.append(update.lockerId);
     }
     emit reportApplied(index, empty);
+    return true;
 }
 
 void DeviceSync::expire(const QString &deviceId)

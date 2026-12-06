@@ -42,7 +42,7 @@ QString recordLabel(const QString &code)
         {"RESERVE_PICKUP", QStringLiteral("取件预留")}, {"RELEASE_RESERVATION", QStringLiteral("释放预留")},
         {"DEPOSIT_COMPLETED", QStringLiteral("存件完成")}, {"PICKUP_COMPLETED", QStringLiteral("取件完成")},
         {"STARTUP_RECOVERY", QStringLiteral("启动核对")}, {"OCCUPANCY_CONFLICT", QStringLiteral("占用异常")},
-        {"DISCARD_REVIEW_PARCEL", QStringLiteral("移除待核对包裹")}
+        {"DISCARD_REVIEW_PARCEL", QStringLiteral("移除待核对包裹")}, {"MANUAL_REVIEW", QStringLiteral("人工核对")}
     };
     return labels.value(code, code);
 }

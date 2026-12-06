@@ -23,6 +23,7 @@ signals:
     void lockerReportApplied(const LockerProtocol::Message &message);
     void snapshotRejected(const QString &cabinetId);
     void snapshotApplied(const QString &cabinetId);
+    void snapshotReportApplied(const LockerProtocol::Message &message);
 
 private:
     struct Snapshot {
@@ -39,7 +40,7 @@ private:
     };
 
     void receive(const LockerProtocol::Message &message);
-    void applySnapshot(int index, QUuid session, const Snapshot &snapshot);
+    bool applySnapshot(int index, QUuid session, const Snapshot &snapshot);
     void expire(const QString &deviceId);
     int cabinetIndex(const QString &id) const;
 

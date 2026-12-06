@@ -15,12 +15,14 @@ SOURCES += \
     src/services/CommandTracker.cpp \
     src/services/DoorMonitor.cpp \
     src/services/AlarmService.cpp \
+    src/services/OperationReviewService.cpp \
     src/services/ParcelService.cpp \
     src/network/TcpServer.cpp \
     src/ui/MainWindow.cpp \
     src/ui/PlaceholderPage.cpp \
     src/ui/ParcelPage.cpp \
     src/ui/ParcelReviewDialog.cpp \
+    src/ui/OperationReviewDialog.cpp \
     src/ui/OperationsPage.cpp \
     src/ui/AlarmPage.cpp \
     src/ui/TrafficLogPanel.cpp \
@@ -43,12 +45,14 @@ HEADERS += \
     src/services/CommandTracker.h \
     src/services/DoorMonitor.h \
     src/services/AlarmService.h \
+    src/services/OperationReviewService.h \
     src/services/ParcelService.h \
     src/network/TcpServer.h \
     src/ui/MainWindow.h \
     src/ui/PlaceholderPage.h \
     src/ui/ParcelPage.h \
     src/ui/ParcelReviewDialog.h \
+    src/ui/OperationReviewDialog.h \
     src/ui/OperationsPage.h \
     src/ui/AlarmPage.h \
     src/ui/TrafficLogPanel.h \

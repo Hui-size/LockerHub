@@ -5,6 +5,7 @@
 #include "PlaceholderPage.h"
 #include "ParcelPage.h"
 #include "ParcelReviewDialog.h"
+#include "OperationReviewDialog.h"
 #include "OperationsPage.h"
 #include "AlarmPage.h"
 #include "TrafficLogPanel.h"
@@ -16,6 +17,7 @@
 #include "../services/DeviceSync.h"
 #include "../services/DoorMonitor.h"
 #include "../services/AlarmService.h"
+#include "../services/OperationReviewService.h"
 #include "../services/CommandTracker.h"
 #include "../services/ParcelService.h"
 
@@ -48,6 +50,13 @@ MainWindow::MainWindow(const QString &databaseFile, QWidget *parent)
     ui->setupUi(this);
     setupDatabase(databaseFile);
     alarms = new AlarmService(service, database->isReady() ? repository.get() : nullptr, this);
+    if (operationReview) {
+        connect(operationReview, &OperationReviewService::settled, alarms,
+                [this](const QString &cabinet, const QString &locker, const QString &) {
+            alarms->resolve(cabinet, locker, QStringLiteral("state_conflict"));
+            alarms->resolve(cabinet, locker, QStringLiteral("command_timeout"));
+        });
+    }
     new DoorMonitor(tcpServer, service, alarms, this);
     connect(commands, &CommandTracker::anomalyRaised, alarms, &AlarmService::raise);
     connect(commands, &CommandTracker::reviewSynchronized, alarms, [this](const QString &cabinet, const QString &locker) {
@@ -139,6 +148,11 @@ void MainWindow::setupDatabase(const QString &filePath)
         return;
     }
 
+    operationReview = new OperationReviewService(tcpServer, sync, commands, repository.get(), this);
+    connect(operationReview, &OperationReviewService::settled, commands,
+            [this](const QString &, const QString &locker, const QString &operation) {
+        commands->reviewCleared(locker, operation);
+    });
     auto *reviewBar = new QWidget(ui->workspace);
     auto *reviewLayout = new QHBoxLayout(reviewBar);
     reviewLayout->setContentsMargins(0, 0, 0, 0);
@@ -148,14 +162,21 @@ void MainWindow::setupDatabase(const QString &filePath)
     notice->setWordWrap(true);
     auto *reviewButton = new QPushButton(tr("处理待核对包裹…"), reviewBar);
     reviewButton->setObjectName(QStringLiteral("openParcelReview"));
+    auto *operationButton = new QPushButton(tr("核对不确定操作…"), reviewBar);
+    operationButton->setObjectName(QStringLiteral("openOperationReview"));
     reviewLayout->addWidget(notice, 1);
     reviewLayout->addWidget(reviewButton);
+    reviewLayout->addWidget(operationButton);
     ui->workspaceLayout->insertWidget(0, reviewBar);
     connect(reviewButton, &QPushButton::clicked, this, [this] {
         ParcelReviewDialog dialog(repository.get(), commands, this);
         dialog.exec();
     });
-    const auto refreshNotice = [this, notice, reviewBar, reviewButton](QString errorText, bool readHolds) {
+    connect(operationButton, &QPushButton::clicked, this, [this] {
+        OperationReviewDialog dialog(operationReview, this);
+        dialog.exec();
+    });
+    const auto refreshNotice = [this, notice, reviewBar, reviewButton, operationButton](QString errorText, bool readHolds) {
         QSet<QString> held;
         int parcels = 0, pending = 0;
         if (!repository->countPendingReview(pending) && errorText.isEmpty())
@@ -186,6 +207,7 @@ void MainWindow::setupDatabase(const QString &filePath)
             messages.append(tr("待模拟器确认清空：%1 个格口。").arg(clears.size()));
         notice->setText(messages.join(' '));
         reviewButton->setVisible(parcels > 0);
+        operationButton->setVisible(pending > 0);
         reviewBar->setVisible(!messages.isEmpty());
     };
     refreshNotice({}, true);

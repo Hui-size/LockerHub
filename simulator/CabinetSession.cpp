@@ -378,7 +378,7 @@ void CabinetSession::handleCommand(const Message &message)
         emit activity(tr("%1 重复请求，返回已保存的 ACK").arg(id));
         if (send(Type::Ack, prior->payload, request) && prior->payload.value("ok").toBool()) {
             if (action == "request_snapshot")
-                send(Type::Snapshot, snapshotPayload());
+                send(Type::Snapshot, snapshotPayload(), request);
             if (clear) {
                 for (int index = 0; index < lockers.size(); ++index) {
                     if (lockers.at(index).toObject().value("locker_id") == locker) {
@@ -425,7 +425,7 @@ void CabinetSession::handleCommand(const Message &message)
     if (!send(Type::Ack, ack, request) || !error.isEmpty())
         return;
     if (action == "request_snapshot") {
-        send(Type::Snapshot, snapshotPayload());
+        send(Type::Snapshot, snapshotPayload(), request);
         return;
     }
     for (int index = 0; index < lockers.size(); ++index) {

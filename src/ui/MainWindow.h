@@ -16,6 +16,7 @@ class DeviceSync;
 class CommandTracker;
 class ParcelService;
 class AlarmService;
+class OperationReviewService;
 
 namespace Ui {
 class MainWindow;
@@ -45,6 +46,7 @@ private:
     CommandTracker *commands;
     ParcelService *parcels;
     AlarmService *alarms = nullptr;
+    OperationReviewService *operationReview = nullptr;
     QLabel *clockLabel = nullptr;
 };
 

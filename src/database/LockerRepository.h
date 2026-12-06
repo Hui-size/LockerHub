@@ -107,6 +107,14 @@ struct DepositReceipt
     QString code;
 };
 
+enum class ReviewDecision { Keep, Succeed, Fail };
+
+struct UncertainOperation
+{
+    QString id, cabinet, locker, parcel, kind, request, action, error;
+    QDateTime updatedAt;
+};
+
 class LockerRepository
 {
     Q_DECLARE_TR_FUNCTIONS(LockerRepository)
@@ -156,6 +164,9 @@ public:
     bool completePickup(const LockerCommand &command, const QDateTime &now);
     bool completeDeposit(const LockerCommand &command, const QDateTime &now, DepositReceipt &out);
     bool countPendingReview(int &count);
+    bool readUncertainOperations(QList<UncertainOperation> &out);
+    bool resolveUncertain(const UncertainOperation &entry, ReviewDecision decision,
+                          const QString &auditDetail, DepositReceipt &receipt);
     bool countParcelsForReview(int &count);
     bool readParcelsForReview(QList<ParcelReview> &out);
     bool discardReviewParcel(const ParcelReview &entry, const QDateTime &now, QString &operationId);
@@ -174,6 +185,7 @@ private:
     bool queryPrepared(QSqlQuery &query, const QString &sql, const QVariantList &values);
     bool finishParcelOperation(const LockerCommand &command, const QDateTime &now,
                                const QString &auditAction, const QString &auditDetail);
+    bool storeDeposit(DepositReceipt &receipt, const QDateTime &now, const QString &expectedState);
     bool recordCommandSent(const LockerCommand &command, const QDateTime &now);
     bool markForReview(const QString &operationId, const QString &parcelId, const QDateTime &now,
                        const QString &reason);
