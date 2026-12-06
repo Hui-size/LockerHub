@@ -116,6 +116,11 @@ ParcelPage::ParcelPage(ParcelService *service, QWidget *parent)
     });
 }
 
+void ParcelPage::setBusinessEnabled(bool enabled)
+{
+    tabs->setEnabled(enabled);
+}
+
 void ParcelPage::beginForCabinet(const QString &cabinetId)
 {
     tabs->setCurrentIndex(0);

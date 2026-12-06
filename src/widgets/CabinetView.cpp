@@ -97,8 +97,14 @@ CabinetView::CabinetView(QWidget *parent)
     auto *cabinetScene = new QGraphicsScene(QRectF(0, 0, 827, 485), this);
     setScene(cabinetScene);
     cabinetLabel = drawCabinet(*cabinetScene);
-    auto *screen = cabinetScene->addWidget(buildTouchPanel(this));
+    touchPanel = buildTouchPanel(this);
+    auto *screen = cabinetScene->addWidget(touchPanel);
     screen->setPos(397, 130);
+}
+
+void CabinetView::setParcelActionsEnabled(bool enabled)
+{
+    touchPanel->setEnabled(enabled);
 }
 
 void CabinetView::setCabinet(const Cabinet &cabinet)

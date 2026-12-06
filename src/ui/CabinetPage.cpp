@@ -96,6 +96,7 @@ CabinetPage::CabinetPage(CabinetSelection *selection, LockerService *service,
     auto *body = new QHBoxLayout;
     body->setSpacing(16);
     view = new CabinetView(this);
+    view->setParcelActionsEnabled(repository != nullptr);
     body->addWidget(view, 7);
 
     auto *detailPanel = new QFrame(this);

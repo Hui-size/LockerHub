@@ -230,6 +230,7 @@ void MainWindow::setupNavigation()
     auto *cabinetPage = new CabinetPage(selection, service, database->isReady() ? repository.get() : nullptr, commands, ui->pages);
     auto *campusPage = new CampusPage(selection, service, ui->pages);
     auto *parcelPage = new ParcelPage(parcels, ui->pages);
+    parcelPage->setBusinessEnabled(database->isReady());
     auto *records = new OperationsPage(database->isReady() ? repository.get() : nullptr, service, ui->pages);
     auto *alarmPage = new AlarmPage(alarms, service->cabinets(), ui->pages);
     connect(alarmPage, &AlarmPage::locateRequested, this, [this, cabinetPage](const QString &id, const QString &locker) {

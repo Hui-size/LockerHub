@@ -16,6 +16,7 @@ public:
     explicit ParcelPage(ParcelService *service, QWidget *parent = nullptr);
     void beginForCabinet(const QString &cabinetId);
     void beginPickup();
+    void setBusinessEnabled(bool enabled);
 
 private:
     void submit();

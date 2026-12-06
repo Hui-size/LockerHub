@@ -18,6 +18,7 @@ public:
     void updateLocker(const Cabinet &cabinet, int row);
     void updateConnection(const Cabinet &cabinet);
     void selectDoor(int index);
+    void setParcelActionsEnabled(bool enabled);
 
 signals:
     void doorSelected(int number);
@@ -37,6 +38,7 @@ private:
 
     std::array<DoorItem *, 12> doors{};
     QGraphicsSimpleTextItem *cabinetLabel = nullptr;
+    QWidget *touchPanel = nullptr;
     QString cabinetId;
     ConnectionState connection = ConnectionState::Unknown;
     int selectedIndex = -1;
