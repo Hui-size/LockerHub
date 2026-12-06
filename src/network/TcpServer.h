@@ -32,6 +32,8 @@ signals:
     void deviceRegistered(const QString &deviceId, const QUuid &sessionId);
     void deviceDisconnected(const QString &deviceId, const QUuid &sessionId);
     void messageReceived(const LockerProtocol::Message &message);
+    void frameObserved(bool outgoing, const LockerProtocol::Message &message, const QString &error);
+    void frameRejected(const QString &device, const QUuid &session, const QString &error);
 
 private:
     struct Session {

@@ -9,6 +9,7 @@ SOURCES += \
     src/database/LockerRepository.cpp \
     src/models/LockerDomain.cpp \
     src/models/LockerTableModel.cpp \
+    src/models/TrafficLogModel.cpp \
     src/services/LockerService.cpp \
     src/services/DeviceSync.cpp \
     src/services/CommandTracker.cpp \
@@ -22,6 +23,7 @@ SOURCES += \
     src/ui/ParcelReviewDialog.cpp \
     src/ui/OperationsPage.cpp \
     src/ui/AlarmPage.cpp \
+    src/ui/TrafficLogPanel.cpp \
     src/ui/CabinetPage.cpp \
     src/ui/CabinetSelection.cpp \
     src/ui/CampusPage.cpp \
@@ -35,6 +37,7 @@ HEADERS += \
     src/database/LockerRepository.h \
     src/models/LockerDomain.h \
     src/models/LockerTableModel.h \
+    src/models/TrafficLogModel.h \
     src/services/LockerService.h \
     src/services/DeviceSync.h \
     src/services/CommandTracker.h \
@@ -48,6 +51,7 @@ HEADERS += \
     src/ui/ParcelReviewDialog.h \
     src/ui/OperationsPage.h \
     src/ui/AlarmPage.h \
+    src/ui/TrafficLogPanel.h \
     src/ui/CabinetPage.h \
     src/ui/CabinetSelection.h \
     src/ui/CampusPage.h \

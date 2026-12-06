@@ -7,6 +7,7 @@
 #include "ParcelReviewDialog.h"
 #include "OperationsPage.h"
 #include "AlarmPage.h"
+#include "TrafficLogPanel.h"
 #include "ui_MainWindow.h"
 #include "../database/DatabaseManager.h"
 #include "../database/LockerRepository.h"
@@ -323,7 +324,7 @@ QWidget *MainWindow::createConnectionPage()
     auto *count = new QLabel(surface);
     count->setObjectName(QStringLiteral("registeredDevices"));
     layout->addWidget(count);
-    layout->addStretch();
+    layout->addWidget(new TrafficLogPanel(tcpServer, surface), 1);
 
     const auto updateListening = [this, port, toggle, status] {
         const bool listening = tcpServer->isListening();
