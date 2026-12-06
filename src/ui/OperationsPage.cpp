@@ -1,6 +1,9 @@
 #include "OperationsPage.h"
+#include "CsvExport.h"
+#include "StatisticsPanel.h"
 
 #include "../database/LockerRepository.h"
+#include "../services/LockerService.h"
 
 #include <QAbstractTableModel>
 #include <QCheckBox>
@@ -12,8 +15,10 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSortFilterProxyModel>
+#include <QStackedWidget>
 #include <QTabBar>
 #include <QTableView>
 #include <QVBoxLayout>
@@ -130,15 +135,20 @@ private:
     QDate from, to;
 };
 
-OperationsPage::OperationsPage(LockerRepository *repository, const QList<Cabinet> &cabinets, QWidget *parent)
+OperationsPage::OperationsPage(LockerRepository *repository, LockerService *service, QWidget *parent)
     : QWidget(parent), repository(repository), model(new OperationalTableModel(this)),
-      proxy(new OperationalFilterModel(model, this)), tabs(new QTabBar(this)), cabinet(new QComboBox(this)),
+      proxy(new OperationalFilterModel(model, this)), tabs(new QTabBar(this)),
+      panels(new QStackedWidget(this)), statisticsScroll(new QScrollArea(panels)),
+      statistics(new StatisticsPanel(repository, service)),
+      cabinet(new QComboBox(this)),
       status(new QComboBox(this)), parcel(new QLineEdit(this)), dateFilter(new QCheckBox(tr("日期范围"), this)),
       from(new QDateEdit(QDate::currentDate(), this)), to(new QDateEdit(QDate::currentDate(), this)),
-      table(new QTableView(this)), details(new QPushButton(tr("查看详情"), this)), notice(new QLabel(this))
+      table(new QTableView(this)), details(new QPushButton(tr("查看详情"), this)),
+      exportButton(new QPushButton(tr("导出当前记录…"), this)), notice(new QLabel(this))
 {
     tabs->addTab(tr("包裹记录"));
     tabs->addTab(tr("操作审计"));
+    tabs->addTab(tr("格口统计"));
     tabs->setObjectName(QStringLiteral("recordTabs"));
     cabinet->setObjectName(QStringLiteral("recordCabinet"));
     status->setObjectName(QStringLiteral("recordStatus"));
@@ -150,7 +160,7 @@ OperationsPage::OperationsPage(LockerRepository *repository, const QList<Cabinet
     details->setObjectName(QStringLiteral("recordDetails"));
     notice->setObjectName(QStringLiteral("recordNotice"));
     cabinet->addItem(tr("全部柜机"), QString{});
-    for (const auto &item : cabinets)
+    for (const auto &item : service->cabinets())
         cabinet->addItem(item.id, item.id);
     parcel->setPlaceholderText(tr("输入包裹编号"));
     parcel->setAccessibleName(tr("包裹编号"));
@@ -190,12 +200,22 @@ OperationsPage::OperationsPage(LockerRepository *repository, const QList<Cabinet
 
     auto *footer = new QHBoxLayout;
     footer->addWidget(notice, 1);
+    footer->addWidget(exportButton);
     footer->addWidget(details);
+    auto *records = new QWidget(panels);
+    auto *recordLayout = new QVBoxLayout(records);
+    recordLayout->setContentsMargins(0, 0, 0, 0);
+    recordLayout->addLayout(toolbar);
+    recordLayout->addWidget(table, 1);
+    recordLayout->addLayout(footer);
+    panels->addWidget(records);
+    statisticsScroll->setFrameShape(QFrame::NoFrame);
+    statisticsScroll->setWidgetResizable(true);
+    statisticsScroll->setWidget(statistics);
+    panels->addWidget(statisticsScroll);
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(tabs);
-    layout->addLayout(toolbar);
-    layout->addWidget(table, 1);
-    layout->addLayout(footer);
+    layout->addWidget(panels, 1);
 
     connect(refresh, &QPushButton::clicked, this, &OperationsPage::reload);
     connect(tabs, &QTabBar::currentChanged, this, &OperationsPage::reload);
@@ -205,6 +225,8 @@ OperationsPage::OperationsPage(LockerRepository *repository, const QList<Cabinet
     connect(dateFilter, &QCheckBox::toggled, this, &OperationsPage::applyFilters);
     connect(from, &QDateEdit::dateChanged, this, &OperationsPage::applyFilters);
     connect(to, &QDateEdit::dateChanged, this, &OperationsPage::applyFilters);
+    exportButton->setObjectName(QStringLiteral("recordExport"));
+    connect(exportButton, &QPushButton::clicked, this, &OperationsPage::exportRecords);
     connect(details, &QPushButton::clicked, this, &OperationsPage::openDetails);
     connect(table, &QTableView::doubleClicked, this, &OperationsPage::openDetails);
     connect(table->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
@@ -221,6 +243,12 @@ void OperationsPage::showEvent(QShowEvent *event)
 
 void OperationsPage::reload()
 {
+    if (tabs->currentIndex() == 2) {
+        panels->setCurrentWidget(statisticsScroll);
+        statistics->reload();
+        return;
+    }
+    panels->setCurrentIndex(0);
     const bool audit = tabs->currentIndex() == 1;
     QList<OperationalRecord> rows;
     queryError.clear();
@@ -254,6 +282,7 @@ void OperationsPage::applyFilters()
     proxy->setFilters(cabinet->currentData().toString(), status->currentData().toString(),
                       parcel->text().trimmed(), useDates ? from->date() : QDate{}, useDates ? to->date() : QDate{});
     details->setEnabled(table->selectionModel()->hasSelection());
+    exportButton->setEnabled(queryError.isEmpty() && proxy->rowCount() > 0);
     if (!queryError.isEmpty())
         notice->setText(queryError);
     else if (useDates && from->date() > to->date())
@@ -264,6 +293,28 @@ void OperationsPage::applyFilters()
         notice->setText(tr("没有符合筛选条件的记录。"));
     else
         notice->setText(tr("显示 %1 条，共 %2 条记录。").arg(proxy->rowCount()).arg(model->rowCount()));
+}
+
+void OperationsPage::exportRecords()
+{
+    const bool audit = tabs->currentIndex() == 1;
+    QStringList titles{tr("时间"), tr("包裹编号"), tr("柜机"), tr("格口"), tr("状态")};
+    if (audit)
+        titles << tr("动作") << tr("关联操作");
+    else
+        titles << tr("入柜时间") << tr("取件时间");
+    QList<QStringList> rows{titles};
+    for (int index = 0; index < proxy->rowCount(); ++index) {
+        const auto &row = model->record(proxy->mapToSource(proxy->index(index, 0)).row());
+        QStringList fields{localTime(row.time), row.parcelId, row.cabinetId, row.lockerId, recordLabel(row.status)};
+        if (audit)
+            fields << recordLabel(row.action) << row.operationId;
+        else
+            fields << localTime(row.depositedAt) << localTime(row.pickedAt);
+        rows.append(fields);
+    }
+    CsvExport::prompt(this, audit ? QStringLiteral("LockerHub-操作审计.csv") :
+                      QStringLiteral("LockerHub-包裹记录.csv"), rows);
 }
 
 void OperationsPage::openDetails()

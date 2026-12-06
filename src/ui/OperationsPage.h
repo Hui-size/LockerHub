@@ -3,7 +3,10 @@
 #include <QWidget>
 
 class LockerRepository;
-struct Cabinet;
+class LockerService;
+class QScrollArea;
+class QStackedWidget;
+class StatisticsPanel;
 class QCheckBox;
 class QComboBox;
 class QDateEdit;
@@ -21,7 +24,7 @@ class OperationsPage final : public QWidget
     Q_OBJECT
 
 public:
-    OperationsPage(LockerRepository *repository, const QList<Cabinet> &cabinets, QWidget *parent = nullptr);
+    OperationsPage(LockerRepository *repository, LockerService *service, QWidget *parent = nullptr);
     void reload();
 
 protected:
@@ -30,11 +33,15 @@ protected:
 private:
     void applyFilters();
     void openDetails();
+    void exportRecords();
 
     LockerRepository *repository;
     OperationalTableModel *model;
     OperationalFilterModel *proxy;
     QTabBar *tabs;
+    QStackedWidget *panels;
+    QScrollArea *statisticsScroll;
+    StatisticsPanel *statistics;
     QComboBox *cabinet;
     QComboBox *status;
     QLineEdit *parcel;
@@ -43,6 +50,7 @@ private:
     QDateEdit *to;
     QTableView *table;
     QPushButton *details;
+    QPushButton *exportButton;
     QLabel *notice;
     QString queryError;
 };

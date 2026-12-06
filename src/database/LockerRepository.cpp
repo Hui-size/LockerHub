@@ -343,6 +343,24 @@ bool LockerRepository::readOperationalRecords(bool audit, QList<OperationalRecor
     return true;
 }
 
+bool LockerRepository::readStatisticsParcels(const QDateTime &start, QList<StatisticsParcel> &out)
+{
+    QList<StatisticsParcel> rows;
+    const auto startUtc = start.toUTC().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss"));
+    if (!queryRows("SELECT id,locker_id,status IN ('STORED','PENDING_PICKUP','RECONCILE_REQUIRED'),"
+                   "deposited_at,picked_at,code_expires_at FROM parcels "
+                   "WHERE deposited_at>=? OR picked_at>=? OR "
+                   "(deposited_at IS NOT NULL AND status IN ('STORED','PENDING_PICKUP','RECONCILE_REQUIRED')) "
+                   "ORDER BY deposited_at,id", {startUtc, startUtc}, [&](const QSqlQuery &row) {
+        rows.append({row.value(0).toString(), row.value(1).toString(), row.value(2).toBool(),
+                     readTime(row.value(3)), readTime(row.value(4)), readTime(row.value(5))});
+    })) {
+        return false;
+    }
+    out = std::move(rows);
+    return true;
+}
+
 bool LockerRepository::saveAlarm(const AlarmRecord &record)
 {
     if (record.id.trimmed().isEmpty() || !record.firstAt.isValid() || !record.lastAt.isValid() ||

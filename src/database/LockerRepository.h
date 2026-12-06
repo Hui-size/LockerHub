@@ -74,6 +74,16 @@ struct OperationalRecord
     QDateTime pickedAt;
 };
 
+struct StatisticsParcel
+{
+    QString id;
+    QString lockerId;
+    bool inCabinet;
+    QDateTime depositedAt;
+    QDateTime pickedAt;
+    QDateTime expiresAt;
+};
+
 struct AlarmRecord
 {
     QString id;
@@ -143,6 +153,7 @@ public:
     bool appendAudit(const AuditRecord &record);
     bool readAudit(QList<AuditRecord> &out);
     bool readOperationalRecords(bool audit, QList<OperationalRecord> &out);
+    bool readStatisticsParcels(const QDateTime &start, QList<StatisticsParcel> &out);
 
     bool saveAlarm(const AlarmRecord &record);
     bool readAlarms(QList<AlarmRecord> &out);

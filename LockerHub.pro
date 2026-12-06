@@ -24,6 +24,8 @@ SOURCES += \
     src/ui/ParcelReviewDialog.cpp \
     src/ui/OperationReviewDialog.cpp \
     src/ui/OperationsPage.cpp \
+    src/ui/StatisticsPanel.cpp \
+    src/ui/CsvExport.cpp \
     src/ui/AlarmPage.cpp \
     src/ui/TrafficLogPanel.cpp \
     src/ui/CabinetPage.cpp \
@@ -54,6 +56,8 @@ HEADERS += \
     src/ui/ParcelReviewDialog.h \
     src/ui/OperationReviewDialog.h \
     src/ui/OperationsPage.h \
+    src/ui/StatisticsPanel.h \
+    src/ui/CsvExport.h \
     src/ui/AlarmPage.h \
     src/ui/TrafficLogPanel.h \
     src/ui/CabinetPage.h \
