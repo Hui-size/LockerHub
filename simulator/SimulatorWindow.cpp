@@ -47,9 +47,12 @@ SimulatorWindow::SimulatorWindow(const QString &snapshotPath)
                                             const QString &request, const QString &purpose, QString &error) {
             return store.saveCommandDoor(index, locker, doorValue, request, purpose, error);
         });
-        connect(device, &CabinetSession::lockerChanged, this, [this, index] {
-            if (cabinet->currentIndex() == index)
-                showCabinet();
+        connect(device, &CabinetSession::lockerChanged, this, [this, index](int row) {
+            if (cabinet->currentIndex() != index)
+                return;
+            refreshLockerRow(index, row);
+            if (table->currentRow() == row)
+                showLocker();
         });
         devices.append(device);
         cabinet->addItem(QStringLiteral("%1 · %2").arg(item.id, item.name));
@@ -395,22 +398,30 @@ void SimulatorWindow::showCabinet()
         if (index >= 0) {
             const auto &rows = store.cabinets().at(index).lockers;
             table->setRowCount(rows.size());
-            for (int i = 0; i < rows.size(); ++i) {
-                const auto row = rows.at(i).toObject();
-                const auto textFor = [&row](QComboBox *combo, const QString &key) {
-                    return combo->itemText(combo->findData(row.value(key).toString()));
-                };
-                const QStringList cells{row.value("locker_id").toString(), row.value("size").toString(),
-                    textFor(door, QStringLiteral("door")), textFor(occupancy, QStringLiteral("occupancy")),
-                    textFor(health, QStringLiteral("health"))};
-                for (int column = 0; column < cells.size(); ++column)
-                    table->setItem(i, column, new QTableWidgetItem(cells.at(column)));
-            }
+            for (int row = 0; row < rows.size(); ++row)
+                refreshLockerRow(index, row);
             if (!rows.isEmpty())
                 table->setCurrentCell(qBound(0, previous, table->rowCount() - 1), 0);
         }
     }
     showLocker();
+}
+
+void SimulatorWindow::refreshLockerRow(int cabinetIndex, int row)
+{
+    const auto locker = store.cabinets().at(cabinetIndex).lockers.at(row).toObject();
+    const auto textFor = [&locker](QComboBox *combo, const QString &key) {
+        return combo->itemText(combo->findData(locker.value(key).toString()));
+    };
+    const QStringList cells{locker.value("locker_id").toString(), locker.value("size").toString(),
+        textFor(door, QStringLiteral("door")), textFor(occupancy, QStringLiteral("occupancy")),
+        textFor(health, QStringLiteral("health"))};
+    for (int column = 0; column < cells.size(); ++column) {
+        if (auto *item = table->item(row, column))
+            item->setText(cells.at(column));
+        else
+            table->setItem(row, column, new QTableWidgetItem(cells.at(column)));
+    }
 }
 
 void SimulatorWindow::showLocker()

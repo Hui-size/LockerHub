@@ -45,7 +45,7 @@ public:
 
 signals:
     void statusChanged();
-    void lockerChanged();
+    void lockerChanged(int index);
     void activity(const QString &text);
 
 private:

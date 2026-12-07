@@ -7,6 +7,11 @@
 
 using namespace LockerProtocol;
 
+namespace {
+constexpr int SnapshotRetryMs = 5000;
+}
+
+
 CabinetSession::CabinetSession(QString id, QString name, QObject *parent)
     : QObject(parent), id(std::move(id)), name(std::move(name)), statusText(tr("已断开"))
 {
@@ -337,6 +342,8 @@ void CabinetSession::expireDoor(int index)
     QString error;
     if (!writeExpiry || !writeExpiry(index, jammed, error)) {
         emit activity(tr("%1 自动关门未能保存：%2").arg(lockerId, error));
+        if (writeExpiry)
+            doorTimers.value(index)->start(SnapshotRetryMs);
         return;
     }
 
@@ -347,7 +354,7 @@ void CabinetSession::expireDoor(int index)
         row.remove("active_purpose");
     }
     lockers.replace(index, row);
-    emit lockerChanged();
+    emit lockerChanged(index);
     emit activity(jammed ? tr("%1 卡门，保持开启并标记故障").arg(lockerId)
                          : tr("%1 超时自动关闭").arg(lockerId));
 
@@ -392,7 +399,7 @@ QString CabinetSession::executeDoorCommand(const QJsonObject &payload, const QUu
             row.remove("active_purpose");
             lockers.replace(index, row);
             updateDoorTimer(index);
-            emit lockerChanged();
+            emit lockerChanged(index);
             emit activity(tr("%1 已清空并关闭").arg(lockerId));
             return {};
         }
@@ -430,7 +437,7 @@ QString CabinetSession::executeDoorCommand(const QJsonObject &payload, const QUu
             row.remove("active_purpose");
         lockers.replace(index, row);
         updateDoorTimer(index);
-        emit lockerChanged();
+        emit lockerChanged(index);
         return {};
     }
     return QStringLiteral("UNKNOWN_LOCKER");

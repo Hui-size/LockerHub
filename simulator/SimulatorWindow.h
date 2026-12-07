@@ -25,6 +25,7 @@ private:
     void buildUi();
     void updateControls();
     void showCabinet();
+    void refreshLockerRow(int cabinetIndex, int row);
     void showLocker();
     void applyState();
     void applyParcelAction(ParcelAction action);
