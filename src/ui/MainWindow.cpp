@@ -2,7 +2,6 @@
 #include "CabinetPage.h"
 #include "CabinetSelection.h"
 #include "CampusPage.h"
-#include "PlaceholderPage.h"
 #include "ParcelPage.h"
 #include "ParcelReviewDialog.h"
 #include "OperationReviewDialog.h"
@@ -251,17 +250,16 @@ void MainWindow::setupNavigation()
     struct PageDefinition {
         const char *id;
         QString title;
-        QString description;
-        QWidget *content = nullptr;
+        QWidget *content;
     };
 
     const PageDefinition pages[] = {
-        {"cabinet", tr("柜机控制"), {}, cabinetPage},
-        {"campus", tr("校园分布"), {}, campusPage},
-        {"parcels", tr("存取件"), {}, parcelPage},
-        {"records", tr("运营记录"), {}, records},
-        {"alerts", tr("异常事件"), {}, alarmPage},
-        {"traffic", tr("通信调试"), {}, createConnectionPage()},
+        {"cabinet", tr("柜机控制"), cabinetPage},
+        {"campus", tr("校园分布"), campusPage},
+        {"parcels", tr("存取件"), parcelPage},
+        {"records", tr("运营记录"), records},
+        {"alerts", tr("异常事件"), alarmPage},
+        {"traffic", tr("通信调试"), createConnectionPage()},
     };
 
     auto *navigation = new QButtonGroup(this);
@@ -269,10 +267,7 @@ void MainWindow::setupNavigation()
 
     for (const auto &definition : pages) {
         const QString id = QString::fromLatin1(definition.id);
-        QWidget *page = definition.content;
-        if (!page) {
-            page = new PlaceholderPage(definition.title, definition.description, ui->pages);
-        }
+        auto *page = definition.content;
         page->setObjectName(id + QStringLiteral("Page"));
         const int index = ui->pages->addWidget(page);
 
