@@ -47,6 +47,6 @@ Start-Process -FilePath "$root\build-sim-debug\debug\LockerSimulator.exe" -Argum
 - 项目面向本机软件模拟。主端只监听 IPv4 环回，模拟器测试模式默认关闭，并限制为回环连接。
 - SQLite 与界面事件循环使用同一线程。测试使用独立文件。外部程序长期锁住数据库时，SQLite 等待会影响窗口响应。
 - 滞留阈值默认 48 小时，可在统计页调整，重新启动后回到默认值。
-- 普通 Windows 环境的 Release 分发验证安排在 10.1。
+- Windows x64 解压运行和重新部署见[Release 运行说明](docs/Windows_Release运行说明.md)。第二台未安装开发环境的机器仍待补测。
 
 [架构与验收证据](docs/验收证据/9.3/README.md) · [通信协议](docs/protocol.md) · [全流程任务书](docs/LockerHub_全流程开发任务书.md) · [任务进度](docs/PROGRESS.md) · [项目甘特图](docs/LockerHub_项目开发计划甘特图.xlsx)
